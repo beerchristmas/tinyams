@@ -41,7 +41,8 @@ The small server serves the page and passes on the live data that browsers aren'
 | `app.js` | the renderer: map, clouds, aircraft, lights, the live data, the board and the plane card |
 | `data.js` | the map data, generated from OpenStreetMap by `tools/build_data.py` |
 | `planes/` | aircraft sprite sheets: 8 families × 32 headings, with a colour mask and a shadow |
-| `render/planes.js` | the procedural 3D aircraft (three.js) those sprites are rendered from |
+| `render/planes.js` | renders those sprites with three.js: narrow-bodies from `models/jet.glb`, the rest procedural |
+| `models/` | 3D aircraft models used for the sprites |
 | `server.py` | static server + live data proxy + parked-aircraft memory |
 
 Regenerate the aircraft sprites (needs Node.js): `npm install && npx playwright install chromium && node render/planes.mjs --elev 40 --out planes`
@@ -52,6 +53,6 @@ Contributions are very welcome, see [CONTRIBUTING.md](CONTRIBUTING.md) and the o
 
 ## Credits and licence
 
-Code: MIT (see [LICENSE](LICENSE)). Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
+Code: MIT (see [LICENSE](LICENSE)). Narrow-body aircraft model: ["Jet airplane" by weirdybeardyman](https://opengameart.org/content/jet-airplane) (CC0). Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
 (ODbL). Weather: [Open-Meteo](https://open-meteo.com). Aircraft positions, routes and photos belong to their sources
 above.

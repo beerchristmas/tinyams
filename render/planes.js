@@ -7,6 +7,7 @@
 //   <fam>-shadow.webp the plane's shadow on the ground, cast by the same sun
 // World units are meters: x east, y up, z south (as in scene.js). Heading 0 points the nose north (-z).
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -186,7 +187,105 @@ function shadowOf(model) {
   return s;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Narrow-bodies come from a real 3D model: "Jet airplane" by weirdybeardyman (OpenGameArt, CC0), converted to
+// models/jet.glb. Its texture is painted here: the base is white with grey wings, and a mask marks the fin (red),
+// the roof (green, the airline's top colour) and the engines (blue) for the viewer to repaint.
+const JET = await new GLTFLoader().loadAsync('/models/jet.glb');
+const JET_TEX = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.src = '/models/jet-plain.png'; });
+const FIN = [[0, 0, 384, 111]], WING = [[384, 0, 640, 111], [0, 111, 1024, 435]], ROOF = [[0, 622, 1024, 48], [0, 860, 1024, 164]];
+function jetTexture(kind) {
+  const c = document.createElement('canvas'); c.width = c.height = 1024; const g = c.getContext('2d');
+  if (kind === 'mask') {
+    g.fillStyle = '#000'; g.fillRect(0, 0, 1024, 1024);
+    g.fillStyle = '#f00'; for (const r of FIN) g.fillRect(...r);
+    g.fillStyle = '#0f0'; for (const r of ROOF) g.fillRect(...r);
+  } else {
+    g.fillStyle = '#eceef1'; g.fillRect(0, 0, 1024, 1024);
+    g.fillStyle = '#b0b7c1'; for (const r of WING) g.fillRect(...r);
+    g.globalCompositeOperation = 'multiply'; g.drawImage(JET_TEX, 0, 0); // windows, doors, cockpit
+  }
+  const t = new THREE.CanvasTexture(c); t.flipY = false; t.anisotropy = 8;
+  if (kind === 'mask') { t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; } else t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const jetTex = { base: jetTexture('base'), mask: jetTexture('mask') };
+const lin = (hex) => new THREE.Color(hex).convertSRGBToLinear();
+function buildJet(mode, F) {
+  const src = JET.scene; src.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(src), size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
+  const m = src.clone(true);
+  m.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = [].concat(o.material).map((mt) => {
+      const n = mt.name;
+      if (mode === 'mask') return new THREE.MeshBasicMaterial(n === 'Livery' ? { map: jetTex.mask } : { color: n === 'Engine' ? 0x0000ff : 0x000000 });
+      const std = (hex, rough = 0.7, metal = 0.05) => new THREE.MeshStandardMaterial({ color: lin(hex), roughness: rough, metalness: metal });
+      if (n === 'Livery') return new THREE.MeshStandardMaterial({ map: jetTex.base, roughness: 0.55, metalness: 0.05 });
+      if (n === 'Engine') return std(0xdfe2e6, 0.5);
+      if (n === 'EngineInterior' || n === 'Tyre') return std(0x1b1f26, 0.9);
+      if (n === 'EngineShiny') return std(0xc9ccd0, 0.3, 0.5);
+      if (n === 'Hub') return std(0x9a9da2, 0.5);
+      return std(0xb7bcc4, 0.65);
+    });
+    o.material = mats.length === 1 ? mats[0] : mats;
+  });
+  const inner = new THREE.Group(); inner.add(m); inner.position.copy(ctr).multiplyScalar(-1);
+  const wrap = new THREE.Group(); wrap.add(inner);
+  wrap.scale.setScalar(F.L / size.x);
+  wrap.rotation.y = Math.PI / 2; // the model's nose is +x; ours is -z
+  wrap.position.y = (size.y / 2) * (F.L / size.x);
+  const g = new THREE.Group(); g.add(wrap); return g;
+}
+
+function renderJetFamily(fam) {
+  const F = FAMILIES[fam], size = Math.max(F.L, F.S), SS = 3;
+  const frameW = Math.ceil(size * 1.12 * PX_PER_M / 2) * 2;
+  const top = (F.gear + 2 * F.r + F.fin) * Math.cos(CAMERA_ELEVATION * deg) + size * 0.3 + 1;
+  const frameH = Math.ceil((top + size * 0.36 + 2) * PX_PER_M / 2) * 2;
+  const cols = 8, rows = HEADINGS / cols;
+  const hi = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  hi.setPixelRatio(1); hi.setSize(frameW * SS, frameH * SS, false); hi.setClearColor(0, 0);
+  hi.toneMapping = THREE.NeutralToneMapping; hi.toneMappingExposure = 0.95; hi.outputColorSpace = THREE.SRGBColorSpace;
+  const lo = new THREE.WebGLRenderer({ antialias: false, alpha: true, preserveDrawingBuffer: true });
+  lo.setPixelRatio(1); lo.setSize(frameW, frameH, false); lo.setClearColor(0, 0);
+  const cam = camera(frameW, frameH, top);
+  const sheets = { base: document.createElement('canvas'), mask: document.createElement('canvas'), shadow: document.createElement('canvas') };
+  for (const c of Object.values(sheets)) { c.width = frameW * cols; c.height = frameH * rows; }
+  const az = SUN_AZIMUTH * deg, el = SUN_ELEVATION * deg;
+  const frame = () => { const c = document.createElement('canvas'); c.width = frameW; c.height = frameH; return c; };
+  for (let i = 0; i < HEADINGS; i++) {
+    const heading = (i * 360) / HEADINGS, ox = (i % cols) * frameW, oy = Math.floor(i / cols) * frameH;
+    // 1. the plane: supersampled, a little muted, with a thin dark rim
+    const scene = new THREE.Scene();
+    const sun = new THREE.DirectionalLight(0xfff0dc, 3.1); sun.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(100);
+    scene.add(sun, new THREE.HemisphereLight(0xb9c7dd, 0x5d5349, 0.95));
+    const model = buildJet('base', F); model.rotation.y = -heading * deg; scene.add(model);
+    hi.render(scene, cam);
+    const plane = frame(), pc = plane.getContext('2d');
+    pc.imageSmoothingQuality = 'high'; pc.filter = 'saturate(0.85) contrast(1.04)'; pc.drawImage(hi.domElement, 0, 0, frameW, frameH); pc.filter = 'none';
+    const rim = frame(), rc = rim.getContext('2d');
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) rc.drawImage(plane, dx, dy);
+    rc.globalCompositeOperation = 'source-in'; rc.fillStyle = 'rgba(32,36,44,.7)'; rc.fillRect(0, 0, frameW, frameH);
+    const bg = sheets.base.getContext('2d'); bg.drawImage(rim, ox, oy); bg.drawImage(plane, ox, oy);
+    // 2. the repaint mask, same view, one pixel per pixel
+    const mScene = new THREE.Scene(), mm = buildJet('mask', F); mm.rotation.y = -heading * deg; mScene.add(mm);
+    lo.render(mScene, cam);
+    const mc = frame(), mx = mc.getContext('2d', { willReadFrequently: true }); mx.drawImage(lo.domElement, 0, 0);
+    const md = mx.getImageData(0, 0, frameW, frameH); for (let k = 0; k < md.data.length; k += 4) md.data[k + 3] = md.data[k + 3] < 128 ? 0 : 255;
+    sheets.mask.getContext('2d').putImageData(md, ox, oy);
+    // 3. the shadow
+    const sScene = new THREE.Scene(), sm = buildJet('base', F); sm.rotation.y = -heading * deg; sScene.add(shadowOf(sm));
+    lo.render(sScene, cam);
+    sheets.shadow.getContext('2d').drawImage(lo.domElement, ox, oy);
+  }
+  hi.dispose(); lo.dispose();
+  return { fam, frameW, frameH, cols, rows, headings: HEADINGS, pxPerM: PX_PER_M, ax: frameW / 2, ay: top * PX_PER_M, L: F.L, S: F.S,
+    base: sheets.base.toDataURL('image/webp', 0.92), mask: sheets.mask.toDataURL('image/png'), shadow: sheets.shadow.toDataURL('image/webp', 0.9) };
+}
+
 window.renderFamily = (fam) => {
+  if (fam === 'n') return renderJetFamily(fam);
   const F = FAMILIES[fam], size = Math.max(F.L, F.S);
   const frameW = Math.ceil(size * 1.12 * PX_PER_M / 2) * 2;
   const top = (F.gear + 2 * F.r + F.fin) * Math.cos(CAMERA_ELEVATION * deg) + size * 0.3 + 1;
