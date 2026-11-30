@@ -190,10 +190,12 @@ def main():
 
     # Per polygon: median aerial color, ignoring tree canopy that hides the surface.
     chm = np.load(BUILD / "chm.npy").astype(np.float32)
-    chm_hi = np.repeat(np.repeat(chm, 2, 0), 2, 1)
-    lab = ids[::4, ::4].copy()
-    lab[chm_hi[::4, ::4] > 2.0] = 0
-    small = aerial[::4, ::4].astype(np.float32)
+    # The canopy model is at 0.5 m; bring it to the ground raster, then sample both at 1 m.
+    up = max(1, round(0.5 / GROUND_RES)); step = max(1, round(1.0 / GROUND_RES))
+    chm_hi = np.repeat(np.repeat(chm, up, 0), up, 1) if up > 1 else chm
+    lab = ids[::step, ::step].copy()
+    lab[chm_hi[::step, ::step] > 2.0] = 0
+    small = aerial[::step, ::step].astype(np.float32)
     idx = np.arange(1, len(polys) + 1)
     med = np.stack([ndi.median(small[..., c], lab, idx) for c in range(3)], -1)
     med = np.nan_to_num(med, nan=128.0)
@@ -293,6 +295,9 @@ def main():
     # Only distinct things come through (a strong local contrast), not the photo's grain.
     paved = np.isin(cat, [CAT[k] for k in ("asphalt", "motorway", "concrete_pavers", "tiles", "clinkers", "concrete",
                                            "gravel", "grass_pavers", "bridge")]) & ~road_rim
+    # Not on the airfield's tarmac: there the photo would leave the parked aircraft behind as ghosts.
+    from airport_mask import mask as airport_mask
+    paved &= ~airport_mask(paved.shape, GROUND_RES)
     yard = cat == CAT["yard"]
     lum = aerial.astype(np.float32).mean(-1)
     strong = np.abs(lum - ndi.gaussian_filter(lum, 5)) > 14
@@ -574,7 +579,8 @@ def compute_shadows(res=0.5):
     occupied = top > 0.3
     shadow &= ~occupied
     contact = ndi.binary_dilation(occupied & (bot < 0.5) & (top > 1.5), iterations=1) & ~occupied
-    up = lambda m: np.repeat(np.repeat(m, 2, 0), 2, 1)
+    k = max(1, round(0.5 / GROUND_RES))
+    up = (lambda m: np.repeat(np.repeat(m, k, 0), k, 1)) if k > 1 else (lambda m: m)
     return up(shadow), up(contact)
 
 

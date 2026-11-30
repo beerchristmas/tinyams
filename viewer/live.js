@@ -114,10 +114,24 @@
       if (!o) { o = { id: a.hex, live: true, x: p.x, z: p.z, alt: Math.max(0, ft * 0.3048), hdg: trk, trail: [] }; planes.set(a.hex, o); }
       Object.assign(o, { bx: p.x, bz: p.z, balt: Math.max(0, ft * 0.3048), bt: now - (a.seen_pos || 0) * 1000, trk, gsms: (a.gs || 0) * 0.5144, vr: (a.baro_rate ?? a.geom_rate ?? 0) * 0.00508,
         call: (a.flight || '').trim() || a.r || a.hex.toUpperCase(), type: a.t || '', reg: a.r || '', desc: a.desc || '', year: a.year || '', owner: a.ownOp || '',
-        ground, ft, gs: a.gs || 0, vs: a.baro_rate ?? a.geom_rate ?? 0, seen: now, seenAgo: a.seen || 0, hex: a.hex, squawk: a.squawk || '' });
+        ground, ft, gs: a.gs || 0, vs: a.baro_rate ?? a.geom_rate ?? 0, seen: now, seenAgo: a.seen || 0, hex: a.hex, squawk: a.squawk || '', parked: !!a.parked });
+      if (o.parked || (ground && (a.gs || 0) < 3)) snapToStand(o);
       if (/^[A-Z]{3}\d/.test(o.call) && !routes.has(o.call)) { routes.set(o.call, undefined); routeQ.push(o.call); }
     }
     for (const [id, o] of planes) if (o.live && now - o.seen > 30000) planes.delete(id);
+  }
+  // Parked planes stand neatly on their stand: nose at the stop mark, facing the pier (stands.json, from OSM).
+  let STANDS = [];
+  fetch('stands.json').then((r) => r.json()).then((s) => { STANDS = s.map((t) => { const p = loc(...rdToWgsPair(t.nose)); return { x: p.x, z: p.z, fx: t.dir[0], fz: -t.dir[1] }; }); }).catch(() => {});
+  function rdToWgsPair([X, Y]) { return rdToWgs(X, Y); }
+  function snapToStand(o) {
+    let best = null, bd = 55;
+    for (const s of STANDS) { const d = Math.hypot(s.x - o.bx, s.z - o.bz); if (d < bd) { bd = d; best = s; } }
+    if (!best) return;
+    const half = typeOf(o.type)[0] / 2;
+    o.bx = best.x - best.fx * half; o.bz = best.z - best.fz * half; o.gsms = 0;
+    o.trk = Math.atan2(best.fx, -best.fz);
+    if (o.snapped !== best) { o.x = o.bx; o.z = o.bz; o.hdg = o.trk; o.snapped = best; }
   }
   async function poll() {
     try {
@@ -333,6 +347,7 @@
       </div>`;
     box.scrollTop = scroll;
   }
+  const ago = (s) => s < 90 ? L('net', 'just now') : s < 5400 ? `${Math.round(s / 60)} ${L('min geleden', 'min ago')}` : `${Math.round(s / 3600)} ${L('uur geleden', 'h ago')}`;
   function titleCase(s) { return (s || '').toLowerCase().replace(/\b([a-zà-ÿ])/g, (m) => m.toUpperCase()).replace(/\b(Inc|Llc|Bv|Nv|Plc|Ltd|Ag|Sa)\b/g, (m) => m.toUpperCase()).replace(/\bKlm\b/g, 'KLM'); }
   function model(o, info) {
     let d = o.desc || (info ? `${info.manufacturer || ''} ${info.type || ''}` : '') || o.type || '–';
@@ -348,7 +363,7 @@
       <div class="route"><div><b>${esc(r?.origin?.iata_code || '···')}</b><span>${esc(r?.origin?.municipality || r?.origin?.name || (routes.get(o.call) === null ? L('onbekend', 'unknown') : ''))}</span></div><span style="color:var(--peat)">✈</span><div><b>${esc(r?.destination?.iata_code || '···')}</b><span>${esc(r?.destination?.municipality || r?.destination?.name || '')}</span></div></div>
       <h3>${L('Vlucht', 'Flight')}</h3>
       <dl><dt>${L('Maatschappij', 'Airline')}</dt><dd>${esc(r?.airline?.name || l.name || '–')}</dd><dt>${L('Hoogte', 'Altitude')}</dt><dd>${o.ground ? L('grond', 'ground') : nf(Math.max(0, o.ft)) + ' ft'}</dd>
-      <dt>${L('Snelheid', 'Speed')}</dt><dd>${nf(o.gs)} kt</dd><dt>${L('Klim/daal', 'Vertical')}</dt><dd>${(o.vs > 0 ? '+' : '') + nf(o.vs || 0)} ft/min</dd><dt>Squawk</dt><dd>${esc(o.squawk || '–')}</dd></dl>
+      <dt>${L('Snelheid', 'Speed')}</dt><dd>${nf(o.gs)} kt</dd><dt>${L('Klim/daal', 'Vertical')}</dt><dd>${(o.vs > 0 ? '+' : '') + nf(o.vs || 0)} ft/min</dd><dt>Squawk</dt><dd>${esc(o.squawk || '–')}</dd>${o.parked ? `<dt>${L('Laatst gehoord', 'Last heard')}</dt><dd>${ago(o.seenAgo)}</dd>` : ''}</dl>
       <h3>${L('Toestel', 'Aircraft')}</h3>
       <dl><dt>Model</dt><dd>${esc(model(o, info))}</dd><dt>${L('Registratie', 'Registration')}</dt><dd>${esc(o.reg || info?.registration || '–')}</dd>
       <dt>${L('Leeftijd', 'Age')}</dt><dd>${yr ? `≈${new Date().getFullYear() - yr} ${L('jaar', 'years')} (${yr})` : '–'}</dd><dt>${L('Eigenaar', 'Owner')}</dt><dd>${esc(titleCase(o.owner || info?.registered_owner || '') || '–')}</dd></dl>

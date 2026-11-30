@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["numpy", "mapbox-earcut", "pillow", "scipy"]
+# dependencies = ["numpy", "mapbox-earcut", "pillow", "scipy", "tifffile", "imagecodecs"]
 # ///
 """Turn 3D BAG LoD2.2 solids into one triangle soup for the renderer.
 
@@ -225,6 +225,96 @@ def add_masts(verts, meta, masts):
         emit(verts, frustum(bot, top, 0.0, m["height"]), bi, 0.0, center_u=True)
 
 
+
+# Some very large roofs (Schiphol's terminal halls, hangars) have no reconstruction in the 3D BAG. Measure their
+# height in the AHN surface model instead: the 80th percentile of the lidar heights inside the footprint.
+_DSM = {}
+
+
+def _dsm_tile(ix, iy):
+    if (ix, iy) not in _DSM:
+        import tifffile
+
+        p = RAW / "ahn" / f"dsm_05m_{ix}_{iy}.tif"
+        a = tifffile.imread(p).astype(np.float32) if p.exists() else None
+        if a is not None:
+            a[(a > 1000) | (a < -100)] = np.nan
+        _DSM[(ix, iy)] = a
+    return _DSM[(ix, iy)]
+
+
+def lidar_height(fp, ground):
+    from config import CHUNK, XMIN, YMIN
+
+    x0, y0 = fp.min(0)
+    x1, y1 = fp.max(0)
+    xs, ys = np.meshgrid(np.arange(x0 + 1, x1, 2.0), np.arange(y0 + 1, y1, 2.0))
+    xs, ys = xs.ravel(), ys.ravel()
+    inside = np.zeros(len(xs), bool)
+    for (ax, ay), (bx, by) in zip(fp, np.roll(fp, -1, axis=0)):
+        cross = (ay > ys) != (by > ys)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inside ^= cross & (xs < (bx - ax) * (ys - ay) / (by - ay) + ax)
+    vals = []
+    for x, y in zip(xs[inside], ys[inside]):
+        ix, iy = int((x - XMIN) // CHUNK), int((y - YMIN) // CHUNK)
+        a = _dsm_tile(ix, iy)
+        if a is None:
+            continue
+        c, r = int((x - XMIN - ix * CHUNK) / 0.5), int((YMIN + (iy + 1) * CHUNK - y) / 0.5)
+        if 0 <= r < a.shape[0] and 0 <= c < a.shape[1]:
+            vals.append(a[r, c])
+    vals = np.array(vals, np.float32)
+    vals = vals[~np.isnan(vals)]
+    return float(np.percentile(vals, 80) - ground) if len(vals) > 10 else 0.0
+
+
+
+def _inside(fp, xs, ys):
+    inside = np.zeros(len(xs), bool)
+    for (ax, ay), (bx, by) in zip(fp, np.roll(fp, -1, axis=0)):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inside ^= ((ay > ys) != (by > ys)) & (xs < (bx - ax) * (ys - ay) / (by - ay) + ax)
+    return inside
+
+
+def add_roof_details(verts, bi, fp, top, ground):
+    """A big flat roof is never empty: rows of skylights along its length and plant boxes scattered over it."""
+    fp = np.asarray(fp, np.float64)
+    ang = long_axis(fp)
+    c, s = np.cos(ang), np.sin(ang)
+    rng = np.random.default_rng(int(stable_rand(str(bi)) * 1e9))
+    center = fp.mean(0)
+    rel = fp - center
+    u, v = rel @ np.array([c, s]), rel @ np.array([-s, c])
+    # Skylights: strips 2.4 m wide every 16 m across the short side, broken where they leave the roof.
+    for vv in np.arange(v.min() + 10, v.max() - 8, 16.0):
+        us = np.arange(u.min() + 6, u.max() - 6, 2.0)
+        px, py = center[0] + us * c - vv * s, center[1] + us * s + vv * c
+        ok = _inside(fp, px, py) & _inside(fp, px + 6 * s, py - 6 * c) & _inside(fp, px - 6 * s, py + 6 * c)
+        run = []
+        for k, inside in enumerate(list(ok) + [False]):
+            if inside:
+                run.append(us[k])
+            elif len(run) > 4:
+                a, b = run[0], run[-1]
+                m = (a + b) / 2
+                emit(verts, extrude([rect_ring(center[0] + m * c - vv * s, center[1] + m * s + vv * c, b - a, 2.4, ang)], top, top + 0.9), bi, ground)
+                run = []
+            else:
+                run = []
+    # Plant: boxes of 3-9 m, about one per 900 m2.
+    n = int(abs(ring_area(fp)) / 900)
+    for _ in range(n * 3):
+        if n <= 0:
+            break
+        x, y = center[0] + rng.uniform(u.min(), u.max()) * c - rng.uniform(v.min(), v.max()) * s, center[1] + rng.uniform(u.min(), u.max()) * s + rng.uniform(v.min(), v.max()) * c
+        w, d, h = rng.uniform(3, 9), rng.uniform(2.5, 6), rng.uniform(1.2, 3.0)
+        if _inside(fp, np.array([x - 6, x + 6, x, x]), np.array([y, y, y - 6, y + 6])).all():
+            emit(verts, extrude([rect_ring(x, y, w, d, ang + rng.choice([0, np.pi / 2]))], top, top + h), bi, ground)
+            n -= 1
+
+
 def greenhouse_height(year):
     # Older Venlo greenhouses are lower; modern ones have a 5-6 m gutter.
     return 3.6 if (year or 0) < 1985 else 5.2
@@ -266,8 +356,14 @@ def main():
             # 3D BAG cannot reconstruct glass roofs (lidar passes through), so build those ourselves.
             kind = "greenhouse" if kas else "shed"
             height = greenhouse_height(attrs.get("oorspronkelijkbouwjaar")) if kas else 3.0
+            if not kas and abs(ring_area(fp)) > 400:
+                h = lidar_height(fp, ground)
+                if 4.0 < h < 80.0:
+                    kind, height = "barn", h
             rings = [V[r][:, :2] for r in parent["geometry"][0]["boundaries"][0]]
             roof_tris = emit(verts, extrude(rings, ground, ground + height), bi, ground)
+            if kind == "barn" and abs(ring_area(fp)) > 3000:
+                add_roof_details(verts, bi, fp, ground + height, ground)
         else:
             surfaces = geom["semantics"]["surfaces"]
             values = geom["semantics"]["values"]
@@ -319,6 +415,8 @@ def texture_roofs(aerial, meta):
         (bi, FOOTPRINT[bi], [t for _, t in ROOF_BLOCKS[bi]])
         for bi in ROOF_BLOCKS
         if bi in FOOTPRINT and meta[bi]["kind"] in ATLAS_KINDS
+        # Big flat roofs (terminals, hangars) get one clean roof colour: the photo shows their clutter as blotches.
+        and abs(ring_area(FOOTPRINT[bi])) < 3000
     ]
     fixed = {bi: meta[bi]["roof_fixed"] for bi, _, _ in roofs if meta[bi].get("roof_fixed")}
     rects, size = roof_atlas.build(aerial, roofs, fixed)

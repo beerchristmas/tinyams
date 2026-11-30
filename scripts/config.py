@@ -15,8 +15,9 @@ CX, CY = (XMIN + XMAX) / 2, (YMIN + YMAX) / 2
 CHUNK = 500
 NX, NY = int((XMAX - XMIN) / CHUNK), int((YMAX - YMIN) / CHUNK)
 
-# Ground raster resolution in meters per pixel.
-GROUND_RES = 0.25
+# Ground raster resolution in meters per pixel. Helenaveen used 0.25; Schiphol is four times the area and is
+# rendered at 2 px/m, so 0.5 m keeps the ground as sharp as the render while fitting in 16 GB of memory.
+GROUND_RES = 0.5
 
 # The compass directions the map is rendered from (render/run.mjs --look); the first is the one the viewer opens on.
 VIEWS = (45,)

@@ -9,15 +9,18 @@ SCALE="${SCALE:-2}"
 [ -f /etc/ssl/cert.pem ] && export SSL_CERT_FILE="${SSL_CERT_FILE:-/etc/ssl/cert.pem}"
 
 (builtin cd scripts && python3 fetch.py)
+(builtin cd scripts && python3 fetch_airport.py)
 (builtin cd scripts && uv run --quiet landmarks.py)
 (builtin cd scripts && uv run --quiet build_buildings.py)
 (builtin cd scripts && uv run --quiet build_trees.py 2>&1 | grep -v GDAL_NODATA)
+(builtin cd scripts && uv run --quiet filter_airport_trees.py)
 (builtin cd scripts && uv run --quiet build_ground.py)
 (builtin cd scripts && python3 build_places.py)
 (builtin cd scripts && uv run --quiet --with numpy python build_hotspots.py)
 (builtin cd scripts && python3 build_routes.py)
 (builtin cd scripts && uv run --quiet build_traffic.py)
 (builtin cd scripts && python3 build_history.py)
+(builtin cd scripts && python3 build_airport.py)
 
 [ -d node_modules ] || npm install
 # The aircraft sprites for the live layer, in the same camera, light and ink as the map.

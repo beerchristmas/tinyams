@@ -1,7 +1,7 @@
-// Isometric scene of Helenaveen, rendered tile by tile by render/run.mjs.
+// Isometric scene of Schiphol (after Isometric Helenaveen), rendered tile by tile by render/run.mjs.
 // World units are meters: x east, y up, z south, origin at the center of the 3 x 3 km area.
 import * as THREE from 'three';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 THREE.ColorManagement.enabled = false; // colors are painted in sRGB and used as-is, like pixel art
 
@@ -80,9 +80,14 @@ function wallColor(m) {
   if (m.wall_fixed) return rgb(...m.wall_fixed);
   if (m.kind === 'tank') return [rgb(74, 98, 82), rgb(150, 150, 140), rgb(64, 72, 80)][Math.floor(m.rand * 3)];
   if (m.kind === 'silo') return rgb(196, 198, 192);
+  // Terminals, piers, hangars and offices: grey cladding, metal and glass rather than village brick.
+  if ((m.area || 0) > 600) return pickWeighted(WALLS_LARGE, m.rand);
   if (m.kind === 'barn' || m.kind === 'shed') return pickWeighted(WALLS_BARN, m.rand);
   return pickWeighted(era(m)[1], m.rand);
 }
+const WALLS_LARGE = [
+  [rgb(196, 199, 202), 4], [rgb(170, 178, 186), 3], [rgb(220, 222, 223), 2], [rgb(120, 134, 150), 2], [rgb(84, 98, 116), 1],
+];
 
 async function fetchF32(url) {
   return new Float32Array(await (await fetch(url)).arrayBuffer());
@@ -463,8 +468,135 @@ async function makeRoads(renderer, area) {
   return group;
 }
 
+// ---------------------------------------------------------------------------------------------
+// The airport: paint on the tarmac, the airfield lights and the jet bridges (scripts/build_airport.py).
+
+const PAINT = { yellow: 0xe9b93a, white: 0xeeeeea, red: 0xc8452f };
+const LIGHT_COLORS = [0x5b86ff, 0x3ddc84, 0xffffff, 0xfff1c9, 0xffffff, 0xffffff, 0xff3b30, 0xff4a3a, 0xffcc33, 0x3ddc84, 0xff4a3a, 0xff4a3a, 0xff6a5a];
+
+async function makeAirport(area) {
+  let A;
+  try { A = await (await fetch(`${DATA}/airport.json`)).json(); } catch { return new THREE.Group(); }
+  const loc = ([X, Y]) => [X - area.cx, area.cy - Y]; // RD -> x east, z south
+  const group = new THREE.Group();
+  const tris = { yellow: [], white: [], red: [] };
+  const Y = 0.12; // just above the roads (0.03-0.08)
+
+  // A flat strip of paint along a polyline, at least `minW` wide so it survives the pixel grid.
+  const strip = (pts, w, col) => {
+    const P = pts.map(loc);
+    for (let i = 1; i < P.length; i++) {
+      const [ax, az] = P[i - 1], [bx, bz] = P[i], L = Math.hypot(bx - ax, bz - az) || 1, nx = (-(bz - az) / L) * w / 2, nz = ((bx - ax) / L) * w / 2;
+      tris[col].push([ax + nx, Y, az + nz], [bx + nx, Y, bz + nz], [bx - nx, Y, bz - nz], [ax + nx, Y, az + nz], [bx - nx, Y, bz - nz], [ax - nx, Y, az - nz]);
+    }
+  };
+  // A rectangle along a direction (fx, fz), centred at (cx, cz): length along, width across.
+  const rect = (cx, cz, fx, fz, len, wid, col) => {
+    const nx = -fz, nz = fx, l = len / 2, w = wid / 2;
+    const p = (a, b) => [cx + fx * a + nx * b, Y + 0.01, cz + fz * a + nz * b];
+    tris[col].push(p(-l, -w), p(l, -w), p(l, w), p(-l, -w), p(l, w), p(-l, w));
+  };
+
+  for (const ln of A.lines) {
+    if (ln.kind === 'taxiway') strip(ln.pts, 0.7, 'yellow');
+    else if (ln.kind === 'taxilane') strip(ln.pts, 0.6, 'yellow');
+    else if (ln.kind === 'stand') strip(ln.pts, 0.55, 'yellow');
+    else if (ln.kind === 'mark') strip(ln.pts, 0.6, 'white');
+  }
+  // Stands: a red stop box where the nose wheel stops, and a short yellow stop bar across.
+  for (const s of A.stands) {
+    const [x, z] = loc(s.nose), fx = s.dir[0], fz = -s.dir[1];
+    rect(x + fx * 3, z + fz * 3, fx, fz, 3.4, 3.4, 'red');
+    rect(x, z, fx, fz, 0.6, 6, 'yellow');
+  }
+  // Holding positions: two solid and two dashed yellow bars across the taxiway.
+  for (const h of A.holds) {
+    const [x, z] = loc(h.at), fx = h.dir[0], fz = -h.dir[1];
+    for (const off of [-2.1, -1.1]) rect(x + fx * off, z + fz * off, fx, fz, 0.5, 23, 'yellow');
+    for (const off of [1.1, 2.1]) for (let k = -10; k <= 10; k += 3.4) rect(x + fx * off - fz * k, z + fz * off + fx * k, fx, fz, 0.5, 1.8, 'yellow');
+  }
+  // Runways: centreline dashes, threshold bars, aiming points, touchdown marks and edge lines.
+  const runways = {};
+  for (const r of A.runways) if (/^\d\d[LRC]?\/\d\d[LRC]?$/.test(r.ref)) (runways[r.ref] ||= { w: r.w, pts: [] }).pts.push(...r.pts);
+  const labels = [];
+  for (const [ref, r] of Object.entries(runways)) {
+    let best = [r.pts[0], r.pts[1] || r.pts[0], -1];
+    for (const a of r.pts) for (const b of r.pts) { const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (d > best[2]) best = [a, b, d]; }
+    const [A0, B0, len] = best, [ax, az] = loc(A0), [bx, bz] = loc(B0), fx = (bx - ax) / len, fz = (bz - az) / len, hw = r.w / 2;
+    for (let d = 300; d < len - 300; d += 50) rect(ax + fx * (d + 15), az + fz * (d + 15), fx, fz, 30, 0.9, 'white');
+    for (const s of [-1, 1]) for (let d = 0; d < len; d += 60) rect(ax + fx * (d + 30) - fz * s * (hw - 1), az + fz * (d + 30) + fx * s * (hw - 1), fx, fz, 60, 0.9, 'white');
+    // Both ends: the end at A faces +f, the end at B faces -f.
+    const hdgAB = (Math.atan2(fx, -fz) * 180 / Math.PI + 360) % 360, [c1, c2] = ref.split('/');
+    const firstAtA = Math.abs(((hdgAB - parseInt(c1, 10) * 10 + 540) % 360) - 180) < 90;
+    for (const [tx, tz, gx, gz, code] of [[ax, az, fx, fz, firstAtA ? c1 : c2], [bx, bz, -fx, -fz, firstAtA ? c2 : c1]]) {
+      const n = r.w >= 60 ? 8 : 6;
+      for (let k = 0; k < n; k++) for (const s of [-1, 1]) { const off = s * (3 + k * (hw - 5) / n); rect(tx + gx * 24 - gz * off, tz + gz * 24 + gx * off, gx, gz, 30, 1.8, 'white'); }
+      for (const s of [-1, 1]) rect(tx + gx * 400 - gz * s * hw * 0.38, tz + gz * 400 + gx * s * hw * 0.38, gx, gz, 45, 9, 'white');
+      for (const d of [150, 300, 600, 750, 900]) for (const s of [-1, 1]) for (let k = 0; k < (d < 600 ? 3 : d < 900 ? 2 : 1); k++) {
+        const off = s * (hw * 0.38 + k * 2.6); rect(tx + gx * (d + 11) - gz * off, tz + gz * (d + 11) + gx * off, gx, gz, 22, 1.6, 'white');
+      }
+      labels.push({ x: tx + gx * 75, z: tz + gz * 75, gx, gz, code });
+    }
+  }
+  for (const [col, list] of Object.entries(tris)) {
+    if (!list.length) continue;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(list.flat(), 3));
+    // Written like a road (alpha ROAD_ALPHA, no blending) so the painterly pass leaves the thin lines crisp.
+    group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: PAINT[col], side: THREE.DoubleSide, blending: THREE.NoBlending, transparent: false, opacity: ROAD_ALPHA })));
+  }
+  // Runway numbers, read by a pilot on final: a canvas texture laid on the runway.
+  for (const l of labels) {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+    const g = c.getContext('2d'); g.fillStyle = '#eeeeea'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = 'bold 54px Helvetica, Arial, sans-serif'; g.fillText(l.code.slice(0, 2), 32, 36); if (l.code[2]) g.fillText(l.code[2], 32, 96);
+    const tex = new THREE.CanvasTexture(c); tex.magFilter = THREE.NearestFilter;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(12, 24), new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.5 }));
+    m.rotation.x = -Math.PI / 2; m.rotation.z = Math.atan2(-l.gx, -l.gz) + Math.PI; m.position.set(l.x, Y + 0.02, l.z);
+    group.add(m);
+  }
+
+  // Airfield lights: small coloured discs, one merged mesh per colour.
+  const byColor = new Map();
+  for (const [X, Yr, code] of A.lights) {
+    const [x, z] = loc([X, Yr]);
+    if (!byColor.has(code)) byColor.set(code, []);
+    byColor.get(code).push(x, z);
+  }
+  for (const [code, xs] of byColor) {
+    const r = code <= 1 || code === 8 ? 0.55 : 0.7, seg = 6, verts = [];
+    for (let i = 0; i < xs.length; i += 2) for (let k = 0; k < seg; k++) {
+      const a0 = (k / seg) * Math.PI * 2, a1 = ((k + 1) / seg) * Math.PI * 2;
+      verts.push(xs[i], Y + 0.05, xs[i + 1], xs[i] + Math.cos(a0) * r, Y + 0.05, xs[i + 1] + Math.sin(a0) * r, xs[i] + Math.cos(a1) * r, Y + 0.05, xs[i + 1] + Math.sin(a1) * r);
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: LIGHT_COLORS[code], side: THREE.DoubleSide, blending: THREE.NoBlending, opacity: ROAD_ALPHA })));
+  }
+
+  // Jet bridges: a tunnel on a wheeled leg from the terminal wall to a cab at the aircraft door.
+  const parts = { wall: [], roof: [], dark: [] };
+  const box = (list, x, y, z, w, h, d, rotY) => { const b = new THREE.BoxGeometry(w, h, d); b.rotateY(rotY); b.translate(x, y, z); list.push(b); };
+  for (const b of A.bridges) {
+    const [ax, az] = loc(b.a), [bx, bz] = loc(b.b), len = Math.hypot(bx - ax, bz - az);
+    if (len < 4 || len > 70) continue;
+    const rot = Math.atan2(bx - ax, bz - az), mx = (ax + bx) / 2, mz = (az + bz) / 2;
+    box(parts.wall, mx, 5.2, mz, 3.4, 2.8, len, rot); // tunnel
+    box(parts.roof, mx, 6.7, mz, 3.6, 0.25, len, rot); // its roof
+    box(parts.wall, bx, 5.0, bz, 4.2, 3.4, 4.2, rot); // cab at the door
+    box(parts.roof, bx, 6.8, bz, 4.4, 0.25, 4.4, rot);
+    const lx = ax + (bx - ax) * 0.68, lz = az + (bz - az) * 0.68;
+    box(parts.dark, lx, 1.9, lz, 0.7, 3.8, 0.7, rot); // leg
+    box(parts.dark, lx, 0.45, lz, 3.0, 0.9, 1.2, rot); // wheel bogie
+    const rot2 = new THREE.CylinderGeometry(2.4, 2.4, 3.6, 12); rot2.translate(ax, 4.8, az); parts.wall.push(rot2); // rotunda
+    const leg2 = new THREE.CylinderGeometry(0.5, 0.5, 3.2, 8); leg2.translate(ax, 1.6, az); parts.dark.push(leg2);
+  }
+  const mats = { wall: new THREE.MeshLambertMaterial({ color: 0xb9bec4 }), roof: new THREE.MeshLambertMaterial({ color: 0xdcdfe2 }), dark: new THREE.MeshLambertMaterial({ color: 0x4a4e55 }) };
+  for (const [k, list] of Object.entries(parts)) if (list.length) group.add(new THREE.Mesh(mergeGeometries(list.map((g) => g.toNonIndexed())), mats[k]));
+  return group;
+}
+
 function makeSlab(area) {
-  // Peat over sand: the soil Helenaveen was dug out of.
+  // Peat and clay over sand: the polder soil of the Haarlemmermeer under Schiphol.
   const c = document.createElement('canvas');
   c.width = 4;
   c.height = 280;
@@ -602,8 +734,8 @@ async function main() {
   const area = await (await fetch(`${DATA}/area.json`)).json();
   area.hx = (area.xmax - area.xmin) / 2;
   area.hz = (area.ymax - area.ymin) / 2;
-  const [ground, roads, buildings, trees] = await Promise.all([makeGround(renderer, area), makeRoads(renderer, area), makeBuildings(), makeTrees()]);
-  scene.add(ground, roads, buildings, trees, makeSlab(area));
+  const [ground, roads, buildings, trees, airport] = await Promise.all([makeGround(renderer, area), makeRoads(renderer, area), makeBuildings(), makeTrees(), makeAirport(area)]);
+  scene.add(ground, roads, buildings, trees, airport, makeSlab(area));
 
   const { cam, width, height } = makeCamera(scale, area, look);
   let target = null;

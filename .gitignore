@@ -4,3 +4,5 @@ out/
 site/
 .venv/
 __pycache__/
+parked.json
+.claude/

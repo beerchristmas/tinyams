@@ -14,7 +14,10 @@ def load_aerial():
     out = np.zeros((NY * px, NX * px, 3), dtype=np.uint8)
     for ix in range(NX):
         for iy in range(NY):
-            img = np.array(Image.open(RAW / "aerial" / f"{ix}_{iy}.jpg").convert("RGB"))
+            im = Image.open(RAW / "aerial" / f"{ix}_{iy}.jpg").convert("RGB")
+            if im.size != (px, px):  # downloaded at 0.25 m; the ground raster may be coarser (config.GROUND_RES)
+                im = im.resize((px, px), Image.LANCZOS)
+            img = np.array(im)
             row = (NY - 1 - iy) * px
             out[row : row + px, ix * px : ix * px + px] = img
     BUILD.mkdir(parents=True, exist_ok=True)

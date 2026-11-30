@@ -47,6 +47,42 @@ def get_json(url):
         return json.loads(out) if out.strip() else None
 
 
+# Parked aircraft: at the gate most planes switch their transponder off and drop out of the live data. Like Tiny SFO,
+# remember every aircraft that came to a stop on the airport and keep showing it there (for up to PARK_HOURS) until it
+# moves again. Kept in parked.json next to this file, so a restart doesn't forget them.
+PARKED_FILE = os.path.join(ROOT, "parked.json")
+PARK_HOURS = 18
+AIRPORT = (52.283, 52.367, 4.700, 4.805)  # lat/lon box around the airfield
+try:
+    _parked = json.load(open(PARKED_FILE))
+except Exception:
+    _parked = {}
+_saved = 0.0
+
+
+def update_parked(ac):
+    global _saved
+    now = time.time()
+    for a in ac:
+        hx, lat, lon = a.get("hex"), a.get("lat"), a.get("lon")
+        if not hx or lat is None or lon is None:
+            continue
+        on_ground = a.get("alt_baro") == "ground" or (isinstance(a.get("alt_baro"), (int, float)) and a["alt_baro"] < 30 and (a.get("gs") or 0) < 60)
+        at_airport = AIRPORT[0] < lat < AIRPORT[1] and AIRPORT[2] < lon < AIRPORT[3]
+        if on_ground and at_airport and (a.get("gs") or 0) < 3:
+            _parked[hx] = {**{k: a.get(k) for k in ("hex", "flight", "r", "t", "desc", "year", "ownOp", "lat", "lon", "track", "true_heading")}, "since": _parked.get(hx, {}).get("since", now), "last": now}
+        else:
+            _parked.pop(hx, None)  # moving, or flying: no longer parked
+    for hx in [h for h, p in _parked.items() if now - p["last"] > PARK_HOURS * 3600]:
+        del _parked[hx]
+    if now - _saved > 60:
+        _saved = now
+        try:
+            json.dump(_parked, open(PARKED_FILE, "w"))
+        except Exception as e:
+            print("could not save parked.json:", e, flush=True)
+
+
 def fetch_planes():
     with _lock:
         if time.time() - _cache["t"] < 2.5:
@@ -55,7 +91,13 @@ def fetch_planes():
             try:
                 data = get_json(url) or {}
                 ac = data.get("aircraft") or data.get("ac") or []
-                _cache.update(t=time.time(), body=json.dumps({"ac": ac, "src": url.split("/")[2]}).encode())
+                update_parked(ac)
+                live = {a.get("hex") for a in ac}
+                now = time.time()
+                # Parked planes that went quiet: their last spot, marked as parked, with how long ago they were heard.
+                quiet = [{**p, "alt_baro": "ground", "gs": 0, "parked": True, "seen": round(now - p["last"]), "seen_pos": 0}
+                         for h, p in _parked.items() if h not in live]
+                _cache.update(t=now, body=json.dumps({"ac": ac + quiet, "src": url.split("/")[2]}).encode())
                 break
             except Exception as e:
                 print("source failed:", url, e, flush=True)
