@@ -566,7 +566,7 @@ async function poll() {
     liveSrc = j.src; liveFails = 0;
     if (mode !== 'live') { for (const [id, o] of planes) if (!o.live) planes.delete(id); mode = 'live'; }
     ingest(j.ac || []);
-  } catch (e) { if (++liveFails >= 2 && mode !== 'sim') { mode = 'sim'; for (const [id, o] of planes) if (o.live) planes.delete(id); seedSim(); } }
+  } catch (e) { if (++liveFails >= (mode === 'live' ? 20 : 4) && mode !== 'sim') { mode = 'sim'; for (const [id, o] of planes) if (o.live) planes.delete(id); seedSim(); } } // eenmaal live: een hapering overbruggen
   setTimeout(poll, mode === 'sim' ? 30000 : 3000);
 }
 // routes (adsbdb via server), langzaam op de achtergrond

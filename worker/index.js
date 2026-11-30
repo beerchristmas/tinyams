@@ -55,18 +55,25 @@ async function updateParked(ac) {
 }
 
 async function planes() {
-  return cached('planes', 3, async () => {
-    for (const url of SOURCES) {
-      try {
-        const data = (await getJSON(url)) || {}, ac = data.aircraft || data.ac || [];
-        const parked = await updateParked(ac), live = new Set(ac.map((a) => a.hex)), now = Date.now() / 1000;
-        const quiet = Object.values(parked).filter((p) => !live.has(p.hex))
-          .map((p) => ({ ...p, alt_baro: 'ground', gs: 0, parked: true, seen: Math.round(now - p.last), seen_pos: 0 }));
-        return { ac: ac.concat(quiet), src: new URL(url).host };
-      } catch (e) { /* next source */ }
-    }
-    return { ac: [], src: null };
-  });
+  const cache = caches.default, hit = await cache.match(key('planes'));
+  if (hit) return hit.text();
+  const errors = [];
+  for (const url of SOURCES) {
+    try {
+      const data = (await getJSON(url)) || {}, ac = data.aircraft || data.ac || [];
+      const parked = await updateParked(ac), live = new Set(ac.map((a) => a.hex)), now = Date.now() / 1000;
+      const quiet = Object.values(parked).filter((p) => !live.has(p.hex))
+        .map((p) => ({ ...p, alt_baro: 'ground', gs: 0, parked: true, seen: Math.round(now - p.last), seen_pos: 0 }));
+      const body = JSON.stringify({ ac: ac.concat(quiet), src: new URL(url).host, t: now });
+      await cache.put(key('planes'), new Response(body, { headers: { 'Cache-Control': 'max-age=3' } }));
+      await cache.put(key('planes-last'), new Response(body, { headers: { 'Cache-Control': 'max-age=120' } })); // for hiccups
+      return body;
+    } catch (e) { errors.push(String(e.message || e)); }
+  }
+  // Both sources hiccuped: hand out the last good answer (up to two minutes old) rather than nothing.
+  const last = await cache.match(key('planes-last'));
+  if (last) return last.text();
+  return JSON.stringify({ ac: [], src: null, errors });
 }
 
 async function airport(icao) {
