@@ -170,6 +170,10 @@
   <div class="bfoot">Live uit ADS-B; tijden zijn geschat uit afstand en snelheid.</div>
 </aside>
 
+<script>
+  // Live data op de website: het adres van de Cloudflare Worker (worker/). Lokaal levert server.py de data.
+  window.TINY_API = location.hostname.endsWith('github.io') ? '' : '';
+</script>
 <script src="data.js"></script>
 <script src="app.js"></script>
 </body>

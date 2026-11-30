@@ -1,0 +1,4 @@
+# Tiny Schiphol live-data proxy on Cloudflare Workers.  Deploy: npx wrangler deploy
+name = "tinyams-api"
+main = "index.js"
+compatibility_date = "2026-11-01"

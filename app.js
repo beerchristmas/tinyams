@@ -508,6 +508,8 @@ function drawAircraft(c, o, x, y, z, hdg, k, liv, v = cam, alpha = 1, t = 0) {
 const L0 = sh => sh.L * 0.18;
 
 // live data
+// Waar de live data vandaan komt: lokaal van server.py, op de website van de Cloudflare Worker (zie worker/).
+const API = window.TINY_API || '';
 const planes = new Map();
 let mode = 'init', liveFails = 0, liveSrc = null;
 function ingest(list) {
@@ -559,7 +561,7 @@ function updateLive(o, dt, now) {
 }
 async function poll() {
   try {
-    const r = await fetch('api/planes', { cache: 'no-store' }); if (!r.ok) throw 0;
+    const r = await fetch(API + 'api/planes', { cache: 'no-store' }); if (!r.ok) throw 0;
     const j = await r.json(); if (!j.src) throw 0;
     liveSrc = j.src; liveFails = 0;
     if (mode !== 'live') { for (const [id, o] of planes) if (!o.live) planes.delete(id); mode = 'live'; }
@@ -572,11 +574,11 @@ const routes = new Map(), routeQ = [];
 function wantRoute(cs) { if (!cs || routes.has(cs) || mode !== 'live' || !/^[A-Z]{3}\d/.test(cs)) return; routes.set(cs, undefined); routeQ.push(cs); }
 async function routeWorker() {
   const cs = routeQ.shift();
-  if (cs) { try { const j = await (await fetch('api/route?cs=' + encodeURIComponent(cs))).json(); routes.set(cs, j && j.flightroute ? j.flightroute : null); } catch (e) { routes.set(cs, null); } if (selected && selected.call === cs) fillCard(true); flightsDirty = true; }
+  if (cs) { try { const j = await (await fetch(API + 'api/route?cs=' + encodeURIComponent(cs))).json(); routes.set(cs, j && j.flightroute ? j.flightroute : null); } catch (e) { routes.set(cs, null); } if (selected && selected.call === cs) fillCard(true); flightsDirty = true; }
   setTimeout(routeWorker, cs ? 450 : 1000);
 }
 const acInfo = new Map();
-async function wantAircraft(hex) { if (!hex || acInfo.has(hex)) return; acInfo.set(hex, undefined); try { const j = await (await fetch('api/aircraft?hex=' + hex)).json(); acInfo.set(hex, j && j.aircraft ? j.aircraft : null); } catch (e) { acInfo.set(hex, null); } if (selected && selected.hex === hex) fillCard(true); }
+async function wantAircraft(hex) { if (!hex || acInfo.has(hex)) return; acInfo.set(hex, undefined); try { const j = await (await fetch(API + 'api/aircraft?hex=' + hex)).json(); acInfo.set(hex, j && j.aircraft ? j.aircraft : null); } catch (e) { acInfo.set(hex, null); } if (selected && selected.hex === hex) fillCard(true); }
 
 // simulatie (zonder server)
 let simT = 0, simNext = 0, simN = 0;
