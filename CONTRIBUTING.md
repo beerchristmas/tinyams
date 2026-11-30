@@ -13,11 +13,11 @@ Thanks for wanting to make it better! The goal: a miniature Schiphol that looks 
 
 Look at the issues labelled **good first issue**. Some ideas:
 
-- more airline colours (the `LIV` table in `app.js`)
-- jet bridges that reach the door of the aircraft that's actually parked
+- more airline colours (the `LIV` table in `app.js`), or a correction to one that's off
+- a second jet bridge (door 2L) for wide-bodies at the stands that have one
 - concrete slab pattern on the aprons, like real airport paving
 - better buildings: the terminal, the control tower, hangars at Schiphol-Oost
-- English and Dutch for the whole interface
+- another language: add it next to `nl` and `en` in the `STR` table in `app.js`
 
 ## Ground rules
 
