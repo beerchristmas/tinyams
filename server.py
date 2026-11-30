@@ -5,8 +5,13 @@ Serveert de pagina en haalt live data op die browsers niet rechtstreeks mogen op
   /api/planes            live ADS-B (adsb.fi, met adsb.lol als reserve)
   /api/route?cs=KLM592   route bij een callsign (adsbdb.com)
   /api/aircraft?hex=...  toestelgegevens + foto (adsbdb.com)
+  /api/flights           vluchtschema van Schiphol: gate, tijden, status (alleen met een eigen sleutel, zie hieronder)
 
 Starten:  python3 server.py      en open dan http://localhost:8000
+
+Vluchtschema (optioneel): maak een gratis account op https://developer.schiphol.nl, abonneer je op de Flight API en
+start de server met je client-gegevens:
+  SCHIPHOL_CLIENT_ID=... SCHIPHOL_CLIENT_SECRET=... python3 server.py
 """
 import http.server
 import json
@@ -17,6 +22,8 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 PORT = int(os.environ.get("PORT", "8000"))
 SOURCES = [
@@ -28,20 +35,31 @@ _lookup = {}  # url → (tijd, body)
 _lock = threading.Lock()
 
 
-def get_json(url):
-    """Eerst via Python; lukt dat niet (bv. ontbrekende SSL-certificaten op macOS), dan via curl."""
+def fetch(url, headers=None, data=None, timeout=8):
+    """(json, headers) van een url. Eerst via Python; lukt dat niet (bv. ontbrekende SSL-certificaten op macOS), dan
+    via curl. Kopregels en postdata gaan via stdin naar curl, zodat een sleutel niet in de proceslijst staat."""
+    headers = {"User-Agent": "tiny-schiphol/1.0", **(headers or {})}
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "tiny-schiphol/1.0"})
-        with urllib.request.urlopen(req, timeout=8) as r:
-            return json.load(r)
+        req = urllib.request.Request(url, headers=headers, data=data)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r), dict(r.headers)
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            return None
+            return None, {}
         raise
     except Exception:
-        out = subprocess.run(["curl", "-s", "-m", "8", "-A", "tiny-schiphol/1.0", url],
+        cfg = "".join(f'header = "{k}: {v}"\n' for k, v in headers.items())
+        if data is not None:
+            cfg += f'data = "{data.decode()}"\n'
+        out = subprocess.run(["curl", "-s", "-D", "-", "-m", str(timeout), "-K", "-", url], input=cfg.encode(),
                              capture_output=True, check=True).stdout
-        return json.loads(out) if out.strip() else None
+        head, _, body = out.partition(b"\r\n\r\n")
+        hdrs = dict(l.split(": ", 1) for l in head.decode(errors="replace").split("\r\n")[1:] if ": " in l)
+        return (json.loads(body) if body.strip() else None), hdrs
+
+
+def get_json(url):
+    return fetch(url)[0]
 
 
 # Geparkeerde toestellen: aan de gate zetten de meeste vliegtuigen hun transponder uit en verdwijnen ze uit de live
@@ -159,6 +177,121 @@ def route(cs):
     return body
 
 
+# Vluchtschema van Schiphol (Public Flight API v4). Werkt alleen met een eigen client-id en -secret (OAuth 2.0
+# client credentials); zonder die gegevens geeft /api/flights null en toont de pagina alleen wat ADS-B weet.
+SCHIPHOL_ID = os.environ.get("SCHIPHOL_CLIENT_ID", "")
+SCHIPHOL_SECRET = os.environ.get("SCHIPHOL_CLIENT_SECRET", "")
+SCHIPHOL_API = os.environ.get("SCHIPHOL_API", "https://api.schiphol.nl/public/public-flights/v4")
+SCHIPHOL_AUTH = os.environ.get("SCHIPHOL_AUTH", "https://api.auth.schiphol.nl/oauth/token")
+AMS_TZ = ZoneInfo("Europe/Amsterdam")
+_token = {"v": None, "exp": 0.0}
+_flights = {"t": 0.0, "busy": False, "body": None, "places": {}}
+
+
+def schiphol_token():
+    if _token["v"] and time.time() < _token["exp"] - 60:
+        return _token["v"]
+    data = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": SCHIPHOL_ID,
+                                   "client_secret": SCHIPHOL_SECRET, "audience": "https://api.schiphol.nl/public"}).encode()
+    j, _ = fetch(SCHIPHOL_AUTH, {"Content-Type": "application/x-www-form-urlencoded"}, data, timeout=12)
+    _token.update(v=j["access_token"], exp=time.time() + int(j.get("expires_in") or 1800))
+    return _token["v"]
+
+
+def schiphol_get(url):
+    return fetch(url, {"Authorization": "Bearer " + schiphol_token(), "Accept": "application/json"}, timeout=15)
+
+
+def next_link(headers):
+    for part in (headers.get("Link") or headers.get("link") or "").split(","):
+        if 'rel="next"' in part:
+            return part.split(";")[0].strip(" <>")
+    return None
+
+
+def schiphol_flights():
+    """Alle vluchten van een uur geleden tot over drie uur, beide richtingen, pagina voor pagina."""
+    now = datetime.now(AMS_TZ)
+    fmt = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S")
+    params = {"fromDateTime": fmt(now - timedelta(hours=1)), "toDateTime": fmt(now + timedelta(hours=3)),
+              "searchDateTimeField": "scheduleDateTime", "sort": "+scheduleDateTime", "includedelays": "false", "page": 0}
+    out, url = [], f"{SCHIPHOL_API}/flights?{urllib.parse.urlencode(params)}"
+    for page in range(40):
+        j, hdrs = schiphol_get(url)
+        batch = (j or {}).get("flights") or []
+        out += batch
+        nxt = next_link(hdrs)
+        if nxt:
+            url = nxt
+        elif len(batch) >= 20:
+            params["page"] = page + 1
+            url = f"{SCHIPHOL_API}/flights?{urllib.parse.urlencode(params)}"
+        else:
+            break
+    return out
+
+
+def place(iata):
+    """Naam van een bestemming (Nederlands en Engels), één keer opgevraagd."""
+    if iata in _flights["places"]:
+        return _flights["places"][iata]
+    try:
+        d, _ = schiphol_get(f"{SCHIPHOL_API}/destinations/{iata}")
+        d = d or {}
+        pn = d.get("publicName") or {}
+        _flights["places"][iata] = {"city": d.get("city"), "nl": pn.get("dutch") or d.get("city"), "en": pn.get("english") or d.get("city")}
+    except Exception as e:
+        print("bestemming faalde:", iata, e, flush=True)
+        _flights["places"][iata] = None
+    return _flights["places"][iata]
+
+
+def compact(f):
+    """Een vlucht in de vorm die de pagina gebruikt; None voor een codeshare (die zit bij de echte vlucht)."""
+    name = f.get("flightName")
+    if f.get("mainFlight") and name and f["mainFlight"] != name:
+        return None
+    arr = f.get("flightDirection") == "A"
+    states = (f.get("publicFlightState") or {}).get("flightStates") or []
+    belts = (f.get("baggageClaim") or {}).get("belts") or []
+    shares = (f.get("codeshares") or {}).get("codeshares") or []
+    return {
+        "fn": name, "cs": (f.get("prefixICAO") or "") + str(f.get("flightNumber") or ""), "dir": "A" if arr else "D",
+        "sched": f.get("scheduleDateTime"),
+        "est": f.get("estimatedLandingTime") if arr else f.get("publicEstimatedOffBlockTime"),
+        "act": f.get("actualLandingTime") if arr else f.get("actualOffBlockTime"),
+        "gate": f.get("gate"), "pier": f.get("pier"), "belt": belts[0] if belts else None,
+        "reg": re.sub(r"[^A-Z0-9]", "", (f.get("aircraftRegistration") or "").upper()),
+        "type": (f.get("aircraftType") or {}).get("iataSub"), "route": (f.get("route") or {}).get("destinations") or [],
+        "state": states[0] if states else None, "shares": [c for c in shares if c != name],
+    }
+
+
+def refresh_flights():
+    try:
+        fl = [c for c in (compact(f) for f in schiphol_flights()) if c and c["fn"] and c["sched"]]
+        codes = {c for f in fl for c in f["route"]}
+        for iata in [c for c in codes if c not in _flights["places"]][:25]:  # niet te veel per keer
+            place(iata)
+        places = {k: v for k, v in _flights["places"].items() if v and k in codes}
+        _flights["body"] = json.dumps({"flights": fl, "places": places, "updated": int(time.time())}).encode()
+        _flights["t"] = time.time()
+    except Exception as e:
+        print("vluchtschema faalde:", e, flush=True)
+        _flights["t"] = time.time() - 480  # over twee minuten opnieuw
+    finally:
+        _flights["busy"] = False
+
+
+def flights_body():
+    if not (SCHIPHOL_ID and SCHIPHOL_SECRET):
+        return b"null"
+    if time.time() - _flights["t"] > 600 and not _flights["busy"]:
+        _flights["busy"] = True
+        threading.Thread(target=refresh_flights, daemon=True).start()
+    return _flights["body"] or b'{"flights":[],"places":{},"updated":0}'
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def send_json(self, body):
         self.send_response(200)
@@ -176,6 +309,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if u.path == "/api/route":
             cs = re.sub(r"[^A-Z0-9]", "", q.get("cs", [""])[0].upper())[:8]
             return self.send_json(route(cs) if cs else b"null")
+        if u.path == "/api/flights":
+            return self.send_json(flights_body())
         if u.path == "/api/aircraft":
             hx = re.sub(r"[^a-f0-9]", "", q.get("hex", [""])[0].lower())[:6]
             return self.send_json(lookup(f"https://api.adsbdb.com/v0/aircraft/{hx}", 24 * 3600) if hx else b"null")
@@ -190,4 +325,5 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     print(f"Tiny Schiphol draait op http://localhost:{PORT}", flush=True)
+    print("Vluchtschema van Schiphol: " + ("aan" if SCHIPHOL_ID and SCHIPHOL_SECRET else "uit (zet SCHIPHOL_CLIENT_ID en SCHIPHOL_CLIENT_SECRET)"), flush=True)
     http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

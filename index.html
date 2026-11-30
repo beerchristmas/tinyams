@@ -71,7 +71,7 @@
   .card .act{display:flex;gap:6px;padding:0 13px 12px}
   .card .act button,.card .act a{flex:1;border:0;border-radius:7px;padding:6px;font:inherit;font-size:11.5px;cursor:pointer;background:#eef0f4;color:var(--ink);text-align:center;text-decoration:none}
   .card .act button.on{background:var(--accent);color:#fff}
-  .board{position:fixed;right:12px;top:12px;width:316px;max-height:calc(100vh - 44px);display:flex;flex-direction:column}
+  .board{position:fixed;right:12px;top:12px;width:336px;max-height:calc(100vh - 44px);display:flex;flex-direction:column}
   .board .bhd{display:flex;align-items:center;gap:8px;padding:11px 13px 8px}
   .board .bhd b{font-size:14px;flex:1}
   .board .atc{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--ink);color:#fff;text-decoration:none}
@@ -88,7 +88,8 @@
   .board .brow b{font-size:12.5px;font-variant-numeric:tabular-nums;display:block}
   .board .brow small{font-size:10.5px;color:var(--mute);display:block}
   .board .brow .city{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-  .board .brow .st{text-align:right;font-size:11.5px;max-width:140px}
+  .board .brow.off{cursor:default}.board .brow.off b,.board .brow.off .city{color:#5d6472}
+  .board .brow .st{text-align:right;font-size:11.5px;max-width:150px}
   .board .brow .st em{font-style:normal;display:block;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums}
   .board .st.go{color:#16803c}.board .st.now{color:#c2410c}.board .st.gone{color:var(--mute)}
   .board .bempty{padding:14px 13px;color:var(--mute);font-size:12px}
@@ -200,6 +201,8 @@
   <div class="route" id="cRoute"><div><b id="cO">···</b><span id="cOn"></span></div><i>✈</i><div><b id="cD">···</b><span id="cDn"></span></div></div>
   <h4 data-t="flight">Vlucht</h4>
   <dl><dt data-t="airline">Maatschappij</dt><dd id="cAl"></dd><dt data-t="altitude">Hoogte</dt><dd id="cAlt"></dd><dt data-t="speed">Snelheid</dt><dd id="cGs"></dd><dt data-t="vs">Klim/daal</dt><dd id="cVs"></dd><dt data-t="squawk">Squawk</dt><dd id="cSq"></dd></dl>
+  <h4 id="cSchH" data-t="schedule" hidden>Schema</h4>
+  <dl id="cSch" hidden></dl>
   <h4 data-t="aircraft">Toestel</h4>
   <dl><dt data-t="model">Model</dt><dd id="cMd"></dd><dt data-t="reg">Registratie</dt><dd id="cRg"></dd><dt data-t="age">Leeftijd</dt><dd id="cAge"></dd><dt data-t="owner">Eigenaar</dt><dd id="cOw"></dd></dl>
   <div class="photo" id="cPh" hidden><img id="cImg" alt=""><small id="cPc"></small></div>
@@ -214,7 +217,7 @@
   <div class="btabs" id="bTabs"><button data-tab="arr" class="on" data-t="arrivals">Aankomsten</button><button data-tab="dep" data-t="departures">Vertrekken</button></div>
   <div class="bcols"><span></span><span data-t="colFlight">Vlucht</span><span id="bCity">Van</span><span data-t="colStatus">Status</span></div>
   <div class="blist" id="bList"></div>
-  <div class="bfoot" data-t="boardFoot">Live uit ADS-B; tijden zijn geschat uit afstand en snelheid.</div>
+  <div class="bfoot" id="bFoot">Live uit ADS-B; tijden zijn geschat uit afstand en snelheid.</div>
 </aside>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

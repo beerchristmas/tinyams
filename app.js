@@ -911,7 +911,10 @@ function drawTrail(c, o) {
   o.trail.forEach((p, i) => { const [a, b] = S(p.x, p.y, p.z * ZS); i ? c.lineTo(a, b) : c.moveTo(a, b); }); const [a, b] = S(o.x, o.y, o.altm * ZS); c.lineTo(a, b);
   c.strokeStyle = o === selected ? 'rgba(255,255,255,.85)' : `rgba(255,255,255,${0.25 * (o.alpha ?? 1)})`; c.lineWidth = o === selected ? 1.8 : 1; c.stroke();
 }
-function routeOf(o) { if (!o.live) return o.simRoute ? { origin: { iata_code: o.simRoute[0], municipality: o.simRoute[0] === 'AMS' ? 'Amsterdam' : simCity(o.simRoute[0]) }, destination: { iata_code: o.simRoute[1], municipality: o.simRoute[1] === 'AMS' ? 'Amsterdam' : simCity(o.simRoute[1]) } } : null; return routes.get(o.call) || null; }
+function routeOf(o) { if (!o.live) return o.simRoute ? { origin: { iata_code: o.simRoute[0], municipality: o.simRoute[0] === 'AMS' ? 'Amsterdam' : simCity(o.simRoute[0]) }, destination: { iata_code: o.simRoute[1], municipality: o.simRoute[1] === 'AMS' ? 'Amsterdam' : simCity(o.simRoute[1]) } } : null; const f = schedFor(o), r = routes.get(o.call);
+  if (f && (!r || norm(f.cs) === norm(o.call))) { const sr = schedRoute(f); if (r) for (const k of ['origin', 'destination']) if (r[k] && sr[k] && r[k].iata_code === sr[k].iata_code) sr[k] = r[k]; return sr; }
+  return r || null;
+}
 function bearing(lat1, lon1, lat2, lon2) { const φ1 = lat1 * rad, φ2 = lat2 * rad, Δ = (lon2 - lon1) * rad; return Math.atan2(Math.sin(Δ) * Math.cos(φ2), Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δ)); }
 function drawRouteHint(c, o) {
   const r = routeOf(o); if (!r || !o.live || o.ground) return;
@@ -960,7 +963,7 @@ const STR = {
     tabArr: 'Naderend', tabDep: 'Vertrekkend', tabGnd: 'Grond', runwaysTitle: 'Start- en landingsbanen',
     light: 'Licht', auto: 'Auto', day: 'Dag', night: 'Nacht', clouds: 'Wolken', cloudsWx: 'Weer', cloudsRing: 'Rand', off: 'Uit',
     tv: 'TV-modus', showLabels: 'Callsigns tonen', showTrails: 'Vliegroutes (sporen)', rotate: 'Draaien', rotL: 'Linksom', rotR: 'Rechtsom', home: 'Beginpositie', language: 'Taal',
-    attribution: 'Kaartdata, gebouwen en baanverlichting © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bijdragers (ODbL)<br>Toestellen: adsb.fi (reserve: adsb.lol)<br>Routes &amp; toestelfoto\'s: adsbdb.com / airport-data.com<br>Weer: Open-Meteo<br>Auto\'s zijn geschatte decoratie, geen live verkeer.<br>Geïnspireerd door Tiny SFO.',
+    attribution: 'Kaartdata, gebouwen en baanverlichting © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bijdragers (ODbL)<br>Toestellen: adsb.fi (reserve: adsb.lol)<br>Vluchtschema (met eigen sleutel): Schiphol Flight API<br>Routes &amp; toestelfoto\'s: adsbdb.com / airport-data.com<br>Weer: Open-Meteo<br>Auto\'s zijn geschatte decoratie, geen live verkeer.<br>Geïnspireerd door Tiny SFO.',
     listenAtc: 'Luister naar Schiphol ATC', close: 'Sluiten',
     flight: 'Vlucht', airline: 'Maatschappij', altitude: 'Hoogte', speed: 'Snelheid', vs: 'Klim/daal', squawk: 'Squawk', aircraft: 'Toestel', model: 'Model', reg: 'Registratie', age: 'Leeftijd', owner: 'Eigenaar',
     follow: 'Volgen', following: 'Volgt',
@@ -977,6 +980,10 @@ const STR = {
     searchPh: 'Zoek vlucht, callsign of registratie', notInView: '{0} is nu niet in beeld', share: 'Delen', linkCopied: 'Link gekopieerd', viewLink: 'Link naar deze weergave',
     menu: 'Menu in- of uitklappen', collection: 'Collectie', collIntro: 'Elke maatschappij en elk toesteltype dat je live op de kaart ziet, komt hier. Bewaard in deze browser.', airlinesTab: 'Maatschappijen', typesTab: 'Toestellen',
     collReset: 'Collectie wissen', collSure: 'Zeker? Tik nog eens', collNew: 'Nieuw in je collectie: {0} ({1}/{2})', collEmpty: 'Nog niets gezien. Kijk rond op de kaart.', firstSeen: 'voor het eerst gezien {0}', notSeen: 'nog niet gezien',
+    boardFootSched: 'Schema van Schiphol; posities en aankomsttijden in de lucht live uit ADS-B.', gateN: 'Gate {0}', pierN: 'pier {0}', notYet: 'nu niet in beeld', schedule: 'Schema',
+    scheduled: 'Gepland', expected: 'Verwacht', landedAt: 'Geland', offBlockAt: 'Vertrokken van gate', gate: 'Gate', belt: 'Bagageband', statusLbl: 'Status', codeshares: 'Ook als',
+    sSCH: 'Gepland', sAIR: 'Onderweg', sEXP: 'Verwacht', sFIR: 'Boven Nederland', sLND: 'Geland', sFIB: 'Bagage op band {0}', sARR: 'Aangekomen', sDIV: 'Uitgeweken', sCNX: 'Geannuleerd', sTOM: 'Morgen',
+    sDEL: 'Vertraagd', sWIL: 'Wacht in lounge', sGTO: 'Gate open', sBRD: 'Boarding', sGCL: 'Gate sluit', sGTD: 'Gate dicht', sDEP: 'Vertrokken', sGCH: 'Gatewijziging',
     wxNA: 'niet beschikbaar', wx0: 'helder', wx1: 'licht bewolkt', wx3: 'bewolkt', wx45: 'mist', wx51: 'motregen', wx61: 'regen', wx71: 'sneeuw', wx80: 'buien', wx95: 'onweer',
   },
   en: {
@@ -985,7 +992,7 @@ const STR = {
     tabArr: 'Arriving', tabDep: 'Departing', tabGnd: 'Ground', runwaysTitle: 'Runways',
     light: 'Light', auto: 'Auto', day: 'Day', night: 'Night', clouds: 'Clouds', cloudsWx: 'Weather', cloudsRing: 'Edge', off: 'Off',
     tv: 'TV mode', showLabels: 'Show callsigns', showTrails: 'Flight trails', rotate: 'Rotate', rotL: 'Anticlockwise', rotR: 'Clockwise', home: 'Home view', language: 'Language',
-    attribution: 'Map data, buildings and airfield lights © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL)<br>Aircraft: adsb.fi (fallback: adsb.lol)<br>Routes &amp; aircraft photos: adsbdb.com / airport-data.com<br>Weather: Open-Meteo<br>Cars are estimated decoration, not live traffic.<br>Inspired by Tiny SFO.',
+    attribution: 'Map data, buildings and airfield lights © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL)<br>Aircraft: adsb.fi (fallback: adsb.lol)<br>Flight schedule (with your own key): Schiphol Flight API<br>Routes &amp; aircraft photos: adsbdb.com / airport-data.com<br>Weather: Open-Meteo<br>Cars are estimated decoration, not live traffic.<br>Inspired by Tiny SFO.',
     listenAtc: 'Listen to Schiphol ATC', close: 'Close',
     flight: 'Flight', airline: 'Airline', altitude: 'Altitude', speed: 'Speed', vs: 'Climb/descent', squawk: 'Squawk', aircraft: 'Aircraft', model: 'Model', reg: 'Registration', age: 'Age', owner: 'Owner',
     follow: 'Follow', following: 'Following',
@@ -1002,6 +1009,10 @@ const STR = {
     searchPh: 'Search flight, callsign or registration', notInView: '{0} is not in view right now', share: 'Share', linkCopied: 'Link copied', viewLink: 'Link to this view',
     menu: 'Collapse or expand the menu', collection: 'Collection', collIntro: 'Every airline and aircraft type you see live on the map is collected here. Saved in this browser.', airlinesTab: 'Airlines', typesTab: 'Aircraft',
     collReset: 'Clear collection', collSure: 'Sure? Tap again', collNew: 'New in your collection: {0} ({1}/{2})', collEmpty: 'Nothing seen yet. Look around the map.', firstSeen: 'first seen {0}', notSeen: 'not seen yet',
+    boardFootSched: 'Schedule from Schiphol; positions and airborne arrival times live from ADS-B.', gateN: 'Gate {0}', pierN: 'pier {0}', notYet: 'not in view right now', schedule: 'Schedule',
+    scheduled: 'Scheduled', expected: 'Expected', landedAt: 'Landed', offBlockAt: 'Left the gate', gate: 'Gate', belt: 'Baggage belt', statusLbl: 'Status', codeshares: 'Also as',
+    sSCH: 'Scheduled', sAIR: 'Airborne', sEXP: 'Expected', sFIR: 'Over the Netherlands', sLND: 'Landed', sFIB: 'Baggage on belt {0}', sARR: 'Arrived', sDIV: 'Diverted', sCNX: 'Cancelled', sTOM: 'Tomorrow',
+    sDEL: 'Delayed', sWIL: 'Wait in lounge', sGTO: 'Gate open', sBRD: 'Boarding', sGCL: 'Gate closing', sGTD: 'Gate closed', sDEP: 'Departed', sGCH: 'Gate change',
     wxNA: 'unavailable', wx0: 'clear', wx1: 'partly cloudy', wx3: 'overcast', wx45: 'fog', wx51: 'drizzle', wx61: 'rain', wx71: 'snow', wx80: 'showers', wx95: 'thunderstorm',
   },
 };
@@ -1025,6 +1036,7 @@ function prettyModel(o, info) {
 }
 // Een baan met naam en nummer: "Polderbaan (18R)".
 const rwLabel = (c) => (ENDS[c]?.rw?.name ? `${ENDS[c].rw.name} (${c})` : c);
+const rwName = (c) => ENDS[c]?.rw?.name || c; // korter, voor het bord
 function status(o) {
   if (o.ground) { if (o.gs > 40 && o.rwy) return t(o.rwyKind === 'dep' ? 'stTakeoff' : 'stLanding', rwLabel(o.rwy)); return t(o.gs > 2 ? 'stTaxi' : 'stParked'); }
   if (o.rwy) return t(o.rwyKind === 'arr' ? 'stApproach' : 'stDeparture', rwLabel(o.rwy));
@@ -1072,6 +1084,13 @@ function fillCard(full) {
   $('cOw').textContent = titleCase(o.owner || (info && info.registered_owner) || '') || '–';
   if (r) { $('cO').textContent = r.origin ? r.origin.iata_code : '···'; $('cOn').textContent = r.origin ? (r.origin.municipality || r.origin.name) : ''; $('cD').textContent = r.destination ? r.destination.iata_code : '···'; $('cDn').textContent = r.destination ? (r.destination.municipality || r.destination.name) : ''; }
   else { $('cO').textContent = $('cD').textContent = '···'; $('cOn').textContent = $('cDn').textContent = routes.has(o.call) && routes.get(o.call) === null ? t('routeUnknown') : ''; }
+  const f = schedFor(o); $('cSchH').hidden = $('cSch').hidden = !f;
+  if (f) {
+    const rowsS = [[t('scheduled'), hhmm(f.ts)], f.ta ? [t(f.dir === 'A' ? 'landedAt' : 'offBlockAt'), hhmm(f.ta)] : f.te !== f.ts ? [t('expected'), hhmm(f.te)] : null,
+      f.gate ? [t('gate'), f.gate + (f.pier ? ' · ' + t('pierN', f.pier) : '')] : null, f.belt && f.dir === 'A' ? [t('belt'), f.belt] : null, [t('statusLbl'), schedStatus(f) || '–']].filter(Boolean);
+    $('cSch').innerHTML = rowsS.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+    if (f.shares && f.shares.length) $('cSch').innerHTML += `<dt>${esc(t('codeshares'))}</dt><dd>${esc(f.shares.slice(0, 4).join(', ') + (f.shares.length > 4 ? '…' : ''))}</dd>`;
+  }
   const ph = info && (info.url_photo_thumbnail || info.url_photo);
   $('cPh').hidden = !ph; if (ph && $('cImg').src !== ph) { $('cImg').src = ph; $('cPc').textContent = t('photo', 'airport-data.com'); }
   const a = $('cLink'); if (o.live) { a.style.display = ''; a.href = 'https://globe.adsb.fi/?icao=' + o.hex; } else a.style.display = 'none';
@@ -1186,53 +1205,117 @@ $('rl').onclick = () => camT.rot = (camT.rot ?? cam.rot) - Math.PI / 4;
 $('rr').onclick = () => camT.rot = (camT.rot ?? cam.rot) + Math.PI / 4;
 $('rh').onclick = () => { camT.rot = HOME.rot; cam.tilt = HOME.tilt; follow = false; const t = homeTarget(); camT.x = t.x; camT.y = t.y; camT.zoom = t.zoom; };
 
+// ───────────────────────── vluchtschema (optioneel) ─────────────────────────
+// Draait server.py met een sleutel voor de Schiphol Flight API, dan geeft /api/flights het schema van een uur geleden
+// tot drie uur vooruit: vluchtnummer, geplande en verwachte tijd, gate, bagageband en status. Een vlucht hoort bij een
+// toestel op de kaart via de callsign (KLM1234 = KLM + 1234) of anders de registratie.
+let SCHED = null;
+async function pollFlights() {
+  if (mode === 'sim') return;
+  if (mode === 'live') {
+    let j;
+    try { j = await (await fetch('api/flights', { cache: 'no-store' })).json(); } catch (e) { return; } // statische site: geen schema
+    if (j === null) return; // server zonder sleutel
+    if (j && j.flights && j.flights.length) indexSched(j);
+  }
+  setTimeout(pollFlights, mode === 'live' ? 60000 : 3000);
+}
+function indexSched(j) {
+  const byCs = new Map(), byReg = new Map(), byFn = new Map(), add = (m, k, f) => { if (k) (m.get(k) || m.set(k, []).get(k)).push(f); };
+  for (const f of j.flights) {
+    f.ts = Date.parse(f.sched); f.te = f.est ? Date.parse(f.est) : f.ts; f.ta = f.act ? Date.parse(f.act) : null;
+    add(byCs, norm(f.cs), f); add(byReg, norm(f.reg), f);
+    for (const n of [f.fn, ...(f.shares || [])]) for (const k of flightForms(norm(n))) if (!byFn.has(k)) byFn.set(k, f);
+  }
+  SCHED = { ...j, byCs, byReg, byFn }; flightsDirty = true;
+}
+// De vlucht die nu bij dit toestel hoort: eerst dezelfde callsign, dan de richting, dan de tijd die het dichtst bij nu ligt.
+function schedFor(o) {
+  if (!SCHED || !o.live || o.vehicle) return null;
+  const cs = norm(o.call), cands = [...(SCHED.byCs.get(cs) || []), ...(o.reg ? SCHED.byReg.get(norm(o.reg)) || [] : [])];
+  if (!cands.length) return null;
+  const r = routes.get(o.call), now = Date.now();
+  let want = isAMS(r && r.destination) ? 'A' : isAMS(r && r.origin) ? 'D' : null;
+  if (!want && !o.ground) want = o.vs < -200 || o.rwyKind === 'arr' ? 'A' : 'D';
+  let best = null, bs = -Infinity;
+  for (const f of cands) {
+    if (want && f.dir !== want && norm(f.cs) !== cs) continue; // alleen de registratie, en de verkeerde kant op: een andere vlucht van dit toestel
+    let sc = -Math.abs((f.ta || f.te) - now) / 60000;
+    if (norm(f.cs) === cs) sc += 600;
+    if (want && f.dir === want) sc += 300;
+    if (o.ground && f.dir === 'A' && f.state === 'ARR' && now - (f.ta || f.te) > 45 * 60000) sc -= 400; // lang geleden aangekomen: nu de volgende vlucht
+    if (f.dir === 'D' && f.state === 'DEP' && o.ground) sc -= 400;
+    if (sc > bs) { bs = sc; best = f; }
+  }
+  return best;
+}
+const SCH_ST = { SCH: 'sSCH', AIR: 'sAIR', EXP: 'sEXP', FIR: 'sFIR', LND: 'sLND', FIB: 'sFIB', ARR: 'sARR', DIV: 'sDIV', CNX: 'sCNX', TOM: 'sTOM', DEL: 'sDEL', WIL: 'sWIL', GTO: 'sGTO', BRD: 'sBRD', GCL: 'sGCL', GTD: 'sGTD', DEP: 'sDEP', GCH: 'sGCH' };
+const schedStatus = (f) => (SCH_ST[f.state] ? t(SCH_ST[f.state], f.belt || '') : '');
+const placeName = (code) => { const p = SCHED && SCHED.places && SCHED.places[code]; return p ? p[lang] || p.city || code : code; };
+const schedPlace = (f) => (f.route.length ? f.route[f.dir === 'A' ? 0 : f.route.length - 1] : null);
+// Een route in de vorm van adsbdb, uit het schema (voor toestellen waar adsbdb niets of iets oudst weet).
+function schedRoute(f) {
+  const there = schedPlace(f), ams = { iata_code: 'AMS', icao_code: 'EHAM', municipality: 'Amsterdam' }, p = there ? { iata_code: there, municipality: placeName(there) } : null;
+  return { callsign_iata: f.fn, origin: f.dir === 'A' ? p : ams, destination: f.dir === 'A' ? ams : p, fromSchedule: true };
+}
+setTimeout(pollFlights, 1500);
+
 // ───────────────────────── bord rechts: aankomsten en vertrekken ─────────────────────────
 const AP = P(52.3086, 4.7639); // Schiphol, voor de geschatte aankomsttijd
 let bTab = 'arr';
 const isAMS = (a) => a && (a.icao_code === 'EHAM' || a.iata_code === 'AMS');
 const hhmm = (ms) => new Date(ms).toLocaleTimeString(LOC(), { timeZone: 'Europe/Amsterdam', hour: '2-digit', minute: '2-digit' });
 function boardRows(kind) {
-  const now = Date.now(), rows = [];
+  const now = Date.now(), rows = [], seen = new Set();
   for (const o of planes.values()) {
     if (o.vehicle || (o.alpha ?? 1) < 0.3) continue;
-    const r = routeOf(o);
-    let k = isAMS(r?.destination) ? 'arr' : isAMS(r?.origin) ? 'dep' : null;
+    const r = routeOf(o), f = schedFor(o);
+    let k = f ? (f.dir === 'A' ? 'arr' : 'dep') : isAMS(r?.destination) ? 'arr' : isAMS(r?.origin) ? 'dep' : null;
     if (!k) {
       if (!o.live) k = o.kind === 'arr' ? 'arr' : 'dep';
       else if (!o.ground && o.ft < 12000) k = o.vs < -200 || o.rwyKind === 'arr' ? 'arr' : o.vs > 200 || o.rwyKind === 'dep' ? 'dep' : null;
     }
     if (k !== kind) continue;
+    if (f) seen.add(f);
     let st, cls = '', sort, time = '';
     if (kind === 'arr') {
       if (!o.ground) {
         const eta = Math.hypot(o.x - AP.x, o.y - AP.y) / Math.max(65, o.gs * 0.5144);
-        time = hhmm(now + eta * 1000); sort = eta;
-        if (o.rwy && o.rwyKind === 'arr') { st = t('bLandsOn', rwLabel(o.rwy)); cls = 'now'; } else st = t(o.ft < 10000 ? 'bApproach' : 'bEnRoute');
-      } else if (o.gs > 40) { st = t('bLanded'); cls = 'now'; sort = 1e6; }
-      else if (o.gs > 2) { st = t('bTaxiIn'); cls = 'go'; sort = 1e6 + 1; }
-      else { st = t('bAtGate'); cls = 'go'; sort = 2e6; }
+        time = hhmm(now + eta * 1000); sort = [0, eta];
+        if (o.rwy && o.rwyKind === 'arr') { st = t('bLandsOn', rwName(o.rwy)); cls = 'now'; } else st = t(o.ft < 10000 ? 'bApproach' : 'bEnRoute');
+      } else if (o.gs > 40) { st = t('bLanded'); cls = 'now'; sort = [1, 0]; }
+      else if (o.gs > 2) { st = t('bTaxiIn'); cls = 'go'; sort = [1, 1]; }
+      else { st = t('bAtGate'); cls = 'go'; sort = [2, f ? f.ta || f.te : 0]; }
     } else {
-      if (o.ground && o.gs > 40) { st = o.rwy ? t('bTakeoff', rwLabel(o.rwy)) : t('bTakeoffNow'); cls = 'now'; sort = 0; }
-      else if (o.ground && o.gs > 2) { st = t('bTaxiOut'); cls = 'now'; sort = 1; }
-      else if (o.ground) { st = t('bAtGate'); cls = 'go'; sort = 2; }
-      else { st = o.rwy ? t('bAirborne', rwLabel(o.rwy)) : t('bDeparted'); cls = 'gone'; time = Math.round(o.ft / 100) * 100 >= 1000 ? `${nf(o.ft)} ft` : ''; sort = 3 + o.ft / 1e5; }
+      if (o.ground && o.gs > 40) { st = o.rwy ? t('bTakeoff', rwName(o.rwy)) : t('bTakeoffNow'); cls = 'now'; sort = [0, 0]; }
+      else if (o.ground && o.gs > 2) { st = t('bTaxiOut'); cls = 'now'; sort = [1, 0]; }
+      else if (o.ground) { st = f ? schedStatus(f) || t('bAtGate') : t('bAtGate'); cls = 'go'; sort = [2, f ? f.te : 9e15]; if (f) time = hhmm(f.te); }
+      else { st = o.rwy ? t('bAirborne', rwName(o.rwy)) : t('bDeparted'); cls = 'gone'; time = Math.round(o.ft / 100) * 100 >= 1000 ? `${nf(o.ft)} ft` : ''; sort = [3, o.ft]; }
     }
     const place = kind === 'arr' ? r?.origin : r?.destination;
-    rows.push({ o, sort, st, cls, time, flight: r?.callsign_iata || o.call, type: o.type || '', city: place ? (place.municipality || place.name || place.iata_code) : (o.live && routes.get(o.call) === null ? t('unknown') : '…'), tail: livOf(o.call).tail });
+    rows.push({ o, f, sort, st, cls, time, flight: r?.callsign_iata || o.call, type: o.type || '', gate: f && f.gate, city: place ? (place.municipality || place.name || place.iata_code) : (o.live && routes.get(o.call) === null ? t('unknown') : '…'), tail: livOf(o.call).tail });
   }
-  return rows.sort((a, b) => a.sort - b.sort);
+  // Vluchten uit het schema die (nog) niet op de kaart staan: nog onderweg, of al aan de gate zonder transponder.
+  if (SCHED) for (const f of SCHED.flights) {
+    if (seen.has(f) || f.dir !== (kind === 'arr' ? 'A' : 'D') || f.state === 'CNX' && f.ts < now) continue;
+    const tt = f.ta || f.te, done = kind === 'arr' ? ['ARR', 'FIB'].includes(f.state) || f.state === 'LND' : f.state === 'DEP';
+    if (done ? now - tt > 20 * 60000 : tt < now - 60 * 60000 || tt > now + 150 * 60000) continue;
+    const late = f.te - f.ts > 5 * 60000;
+    rows.push({ o: null, f, sort: kind === 'arr' ? (done ? [2, tt] : [0, Math.max(0, (tt - now) / 1000)]) : (done ? [3, -tt] : [2, tt]), st: schedStatus(f), cls: done ? 'gone' : late ? 'now' : '', time: hhmm(tt), flight: f.fn, type: f.type || '', gate: f.gate, city: placeName(schedPlace(f)) || '…', tail: livOf(f.cs).tail });
+  }
+  return rows.sort((a, b) => a.sort[0] - b.sort[0] || a.sort[1] - b.sort[1]);
 }
 function renderBoard() {
   const list = $('bList'); if (!list) return;
   const rows = boardRows(bTab), keep = list.scrollTop;
-  $('bCity').textContent = t(bTab === 'arr' ? 'colFrom' : 'colTo');
-  list.innerHTML = rows.length ? rows.slice(0, 60).map((r) => `<div class="brow" data-id="${r.o.id}"><i style="background:${r.tail}"></i><div><b>${esc(r.flight)}</b><small>${esc(r.type)}</small></div><div class="city">${esc(r.city)}</div><div class="st ${r.cls}">${r.time ? `<em>${esc(r.time)}</em>` : ''}${esc(r.st)}</div></div>`).join('')
+  $('bCity').textContent = t(bTab === 'arr' ? 'colFrom' : 'colTo'); $('bFoot').textContent = t(SCHED ? 'boardFootSched' : 'boardFoot');
+  list.innerHTML = rows.length ? rows.slice(0, 60).map((r) => `<div class="brow${r.o ? '' : ' off'}" data-id="${r.o ? esc(r.o.id) : ''}" data-fn="${esc(r.flight)}"><i style="background:${r.tail}"></i><div><b>${esc(r.flight)}</b><small>${esc(r.type)}</small></div><div class="city">${esc(r.city)}${r.gate ? `<small>${esc(t('gateN', r.gate))}</small>` : ''}</div><div class="st ${r.cls}">${r.time ? `<em>${esc(r.time)}</em>` : ''}${esc(r.st)}</div></div>`).join('')
     : `<div class="bempty">${t(bTab === 'arr' ? 'noArr' : 'noDep')}</div>`;
   list.scrollTop = keep;
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 $('bTabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; bTab = b.dataset.tab; [...$('bTabs').children].forEach((x) => x.classList.toggle('on', x === b)); $('bList').scrollTop = 0; renderBoard(); };
-$('bList').onclick = (e) => { const el = e.target.closest('.brow'); if (!el) return; const o = planes.get(el.dataset.id); if (!o) return; focusPlane(o, o.ground ? 1.6 : 0.7); $('board').classList.remove('open'); };
+$('bList').onclick = (e) => { const el = e.target.closest('.brow'); if (!el) return; const o = planes.get(el.dataset.id); if (!o) { toast(t('notInView', el.dataset.fn)); return; } focusPlane(o, o.ground ? 1.6 : 0.7); $('board').classList.remove('open'); };
 
 // ───────────────────────── zoeken, links en sneltoetsen ─────────────────────────
 // Een vlucht vinden op vluchtnummer (KL1234), callsign (KLM1234) of registratie (PH-BXA), net als op het bord.
@@ -1246,7 +1329,8 @@ function flightForms(n) {
 }
 function planeKeys(o) {
   const r = routeOf(o), info = o.live ? acInfo.get(o.hex) : null, keys = new Set();
-  for (const k of [o.call, r && r.callsign_iata, r && r.callsign_icao, o.reg, info && info.registration, o.hex]) if (k) for (const f of flightForms(norm(k))) keys.add(f);
+  const sf = schedFor(o);
+  for (const k of [o.call, r && r.callsign_iata, r && r.callsign_icao, o.reg, info && info.registration, o.hex, sf && sf.fn, ...(sf ? sf.shares || [] : [])]) if (k) for (const f of flightForms(norm(k))) keys.add(f);
   return keys;
 }
 function findPlanes(q, exactOnly) {
@@ -1270,7 +1354,7 @@ function renderSearch() {
     const r = routeOf(o), l = livOf(o.call), cs = r && r.callsign_iata ? r.callsign_iata : o.call;
     const rt = r ? `${(r.origin && (r.origin.municipality || r.origin.iata_code)) || '?'} → ${(r.destination && (r.destination.municipality || r.destination.iata_code)) || '?'}` : (l.name || '');
     return `<div class="fl${i === qHi ? ' hi' : ''}" data-id="${esc(o.id)}"><div class="sw" style="background:${l.tail}"></div><b>${esc(cs)}</b><span class="a">${esc(o.ground ? status(o) : nf(o.ft) + ' ft')}</span><span class="r">${esc([rt, o.type, o.reg].filter(Boolean).join(' · '))}</span></div>`;
-  }).join('') : `<div class="qmiss">${esc(t('notInView', q.trim().toUpperCase()))}</div>`;
+  }).join('') : `<div class="qmiss">${esc(schedLine(q) || t('notInView', q.trim().toUpperCase()))}</div>`;
 }
 $('q').addEventListener('input', () => { qHi = 0; renderSearch(); });
 $('q').addEventListener('keydown', (e) => {
@@ -1280,6 +1364,12 @@ $('q').addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') { e.stopPropagation(); $('q').value = ''; renderSearch(); $('q').blur(); }
 });
 $('qRes').onclick = (e) => { const el = e.target.closest('.fl'); if (el) pickResult(el); };
+// Staat een gezochte vlucht wel in het schema maar niet op de kaart: zeg wanneer en waar.
+function schedLine(q) {
+  if (!SCHED) return ''; let f = null; for (const k of flightForms(norm(q))) if ((f = SCHED.byFn.get(k))) break;
+  if (!f) return '';
+  return [f.fn, (f.dir === 'A' ? t('from', placeName(schedPlace(f))) : t('to', placeName(schedPlace(f)))), hhmm(f.te), f.gate && t('gateN', f.gate), schedStatus(f), t('notYet')].filter(Boolean).join(' · ');
+}
 function pickResult(el) { const o = planes.get(el.dataset.id); if (!o) return; $('q').value = ''; renderSearch(); $('q').blur(); focusPlane(o); }
 
 // De link van de pagina volgt het gekozen toestel: tiny-schiphol/#KLM1234. Wie die link opent, krijgt het toestel
