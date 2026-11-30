@@ -73,6 +73,8 @@
   .board{position:fixed;right:12px;top:12px;width:316px;max-height:calc(100vh - 44px);display:flex;flex-direction:column}
   .board .bhd{display:flex;align-items:center;gap:8px;padding:11px 13px 8px}
   .board .bhd b{font-size:14px;flex:1}
+  .board .atc{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--ink);color:#fff;text-decoration:none}
+  .board .atc:hover{background:#1d9ad6}
   .board .btabs{display:flex;gap:4px;padding:0 13px 8px}
   .board .btabs button{flex:1;border:0;border-radius:7px;padding:6px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;background:#eef0f4;color:#444}
   .board .btabs button.on{background:var(--ink);color:#fff}
@@ -160,7 +162,7 @@
 <div class="hint">slepen = schuiven · scrollen = zoomen · rechts-slepen of shift = draaien &amp; kantelen</div>
 
 <aside class="board box" id="board">
-  <div class="bhd"><b>Schiphol live</b><span class="pill live">live</span></div>
+  <div class="bhd"><b>Schiphol live</b><a class="atc" href="https://www.liveatc.net/search/?icao=EHAM" target="_blank" rel="noopener" title="Luister live naar de luchtverkeersleiding van Schiphol op LiveATC (opent in een nieuw tabblad)"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9V8a5 5 0 0 1 10 0v1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor"/><rect x="11" y="9" width="3" height="5" rx="1" fill="currentColor"/></svg>ATC</a><span class="pill live">live</span></div>
   <div class="btabs" id="bTabs"><button data-t="arr" class="on">Aankomsten</button><button data-t="dep">Vertrekken</button></div>
   <div class="bcols"><span></span><span>Vlucht</span><span id="bCity">Van</span><span>Status</span></div>
   <div class="blist" id="bList"></div>
