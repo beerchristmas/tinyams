@@ -155,6 +155,14 @@ const TOWER = D.tower.length ? (() => { const f = dm(D.tower[0][1]); const [x0, 
 
 // lichten
 const LIGHTS = new Float32Array(D.lights);
+// Bij welke baan hoort elk baan- en naderingslicht (binnen 90 m van de verlengde middellijn)? Banen die niet in gebruik
+// zijn, krijgen gedimde lichten.
+const RWLIGHT = new Set([2, 3, 4, 5, 7, 9, 10, 11, 12]), LRW = new Int8Array(LIGHTS.length / 3).fill(-1);
+for (let i = 0; i < LIGHTS.length; i += 3) {
+  if (!RWLIGHT.has(LIGHTS[i + 2])) continue;
+  let bd = 90; RUNWAYS.forEach((r, j) => { const vx = LIGHTS[i] - r.A.x, vy = LIGHTS[i + 1] - r.A.y, al = vx * r.fx + vy * r.fy, cr = Math.abs(vx * r.fy - vy * r.fx); if (al > -1100 && al < r.len + 1100 && cr < bd) { bd = cr; LRW[i / 3] = j; } });
+}
+const rwActive = (r, now = performance.now()) => r.ends.some((c) => inUse(c, 'arr', now) || inUse(c, 'dep', now));
 const LCOL = ['#5b86ff', '#3dff8c', '#ffffff', '#fff1c9', '#ffffff', '#ffffff', '#ff3b30', '#ff4a3a', '#ffcc33', '#3dff8c', '#ff4a3a', '#ff4a3a', '#ff6a5a'];
 
 // auto's op de grotere wegen
@@ -169,6 +177,40 @@ const CARS = [];
     for (let i = 0; i < n; i++) CARS.push({ pl, d: r() * len, v: (c === 0 ? 29 : 16) + r() * 6, col: cols[r() * cols.length | 0] });
   }
 })();
+// Taxibanen en -lanen als lijnstukken in een rooster van 60 m, om snel de dichtstbijzijnde middellijn te vinden.
+const TGRID = new Map(), TG = 60;
+(() => {
+  for (const [w, lane, raw] of D.twy) {
+    const f = dm(raw);
+    for (let i = 0; i + 3 < f.length; i += 2) {
+      const sg = [f[i], f[i + 1], f[i + 2], f[i + 3], w, lane];
+      for (let gx = Math.floor((Math.min(sg[0], sg[2]) - 30) / TG); gx <= Math.floor((Math.max(sg[0], sg[2]) + 30) / TG); gx++)
+        for (let gy = Math.floor((Math.min(sg[1], sg[3]) - 30) / TG); gy <= Math.floor((Math.max(sg[1], sg[3]) + 30) / TG); gy++) { const k = gx + ',' + gy; (TGRID.get(k) || TGRID.set(k, []).get(k)).push(sg); }
+    }
+  }
+})();
+// De dichtstbijzijnde middellijn binnen maxD meter: punt erop, richting, en de breedte van de baan.
+function nearTwy(x, y, maxD, lanes = true) {
+  const list = TGRID.get(Math.floor(x / TG) + ',' + Math.floor(y / TG)); if (!list) return null;
+  let best = null, bd = maxD;
+  for (const sg of list) {
+    if (!lanes && sg[5]) continue;
+    const r = distSeg(x, y, sg[0], sg[1], sg[2], sg[3]);
+    if (r[0] < bd) { const L = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]) || 1; bd = r[0]; best = { d: r[0], x: r[1], y: r[2], ux: (sg[2] - sg[0]) / L, uy: (sg[3] - sg[1]) / L, w: sg[4] }; }
+  }
+  return best;
+}
+// Waar een auto onder een taxibaan of baan door rijdt (de A4 en A5 onder de viaducten), tekenen we hem niet.
+for (const pl of new Set(CARS.map((c) => c.pl))) {
+  pl.hide = []; let from = null;
+  for (let d = 0; d <= pl.len; d += 4) {
+    const [x, y] = along(pl, d), tw = nearTwy(x, y, 40, false);
+    let under = !!(tw && tw.d < tw.w / 2 + 2);
+    if (!under) for (const r of RUNWAYS) { const q = distSeg(x, y, r.A.x, r.A.y, r.B.x, r.B.y); if (q[0] < r.w / 2 + 3) { under = true; break; } }
+    if (under && from == null) from = d; else if (!under && from != null) { pl.hide.push([from - 3, d + 3]); from = null; }
+  }
+  if (from != null) pl.hide.push([from - 3, pl.len]);
+}
 function along(pl, d) { const { f, cum } = pl; let i = 1; while (i < cum.length - 1 && cum[i] < d) i++; const t = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return [lerp(f[2 * i - 2], f[2 * i], t), lerp(f[2 * i - 1], f[2 * i + 1], t)]; }
 
 // ───────────────────────── statische laag (cache) ─────────────────────────
@@ -230,7 +272,7 @@ function renderStatic(hq) {
   }
   // labels in de kaart
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  if (z > 0.06 && z < 0.9) for (const r of RUNWAYS) { const [sx, sy] = S((r.A.x + r.B.x) / 2 + r.fy * 70, (r.A.y + r.B.y) / 2 - r.fx * 70); mapLabel(c, r.name, sx, sy, 10.5); }
+  if (z > 0.06 && z < 0.9) for (const r of RUNWAYS) { const [sx, sy] = S((r.A.x + r.B.x) / 2 + r.fy * 70, (r.A.y + r.B.y) / 2 - r.fx * 70), pn = performance.now(), arr = r.ends.some((e) => inUse(e, 'arr', pn)), dep = r.ends.some((e) => inUse(e, 'dep', pn)); mapLabel(c, r.name + (arr ? ' ↓' : '') + (dep ? ' ↑' : ''), sx, sy, 10.5); }
   if (z > 1.1) for (const g of D.gate) { const [sx, sy] = S(g[0], g[1], 6); mapLabel(c, g[2], sx, sy, 9); }
   if (z > 0.25 && TOWER) { const [sx, sy] = S(TOWER.x, TOWER.y, TOWER.h + 12); mapLabel(c, t('tower'), sx, sy, 9.5); }
   // nacht
@@ -249,13 +291,17 @@ function drawLights(c) {
   const a = 0.28 + 0.72 * night, s = clamp(cam.zoom * 2.4, 1.1, 3.4) * DPR, Z = cam.zoom * DPR;
   const A = cam.c * Z, B = cam.s * cam.tilt * Z, C = -cam.s * Z, Dd = cam.c * cam.tilt * Z, E = (W / 2 - cam.x * cam.zoom) * DPR, F = (H / 2 - cam.y * cam.zoom) * DPR;
   c.setTransform(1, 0, 0, 1, 0, 0);
-  const minor = cam.zoom > 0.08;
+  const minor = cam.zoom > 0.08, act = RUNWAYS.map((r) => rwActive(r)), any = act.some(Boolean);
+  const dim = (i) => any && LRW[i / 3] >= 0 && !act[LRW[i / 3]]; // baan niet in gebruik
   for (let col = 0; col < LCOL.length; col++) {
     if (!minor && (col === 0 || col === 1 || col === 8)) continue;
-    const white = col >= 2 && col <= 5;
-    c.fillStyle = LCOL[col]; c.globalAlpha = white ? 0.1 + 0.9 * night : a * (col === 0 ? 0.8 : 1);
-    for (let i = 0; i < LIGHTS.length; i += 3) { if (LIGHTS[i + 2] !== col) continue; const x = LIGHTS[i], y = LIGHTS[i + 1]; const sx = A * x + C * y + E, sy = B * x + Dd * y + F; if (sx < -5 || sy < -5 || sx > cache.width + 5 || sy > cache.height + 5) continue; c.fillRect(sx - s / 2, sy - s / 2, s, s); }
-    if (night > 0.3) { c.globalAlpha = 0.18 * night; const g = s * 3; for (let i = 0; i < LIGHTS.length; i += 3) { if (LIGHTS[i + 2] !== col) continue; const x = LIGHTS[i], y = LIGHTS[i + 1]; const sx = A * x + C * y + E, sy = B * x + Dd * y + F; if (sx < -5 || sy < -5 || sx > cache.width + 5 || sy > cache.height + 5) continue; c.fillRect(sx - g / 2, sy - g / 2, g, g); } }
+    const white = col >= 2 && col <= 5, base = white ? 0.1 + 0.9 * night : a * (col === 0 ? 0.8 : 1);
+    c.fillStyle = LCOL[col];
+    for (const off of [false, true]) {
+      c.globalAlpha = off ? base * 0.22 : base;
+      for (let i = 0; i < LIGHTS.length; i += 3) { if (LIGHTS[i + 2] !== col || dim(i) !== off) continue; const x = LIGHTS[i], y = LIGHTS[i + 1]; const sx = A * x + C * y + E, sy = B * x + Dd * y + F; if (sx < -5 || sy < -5 || sx > cache.width + 5 || sy > cache.height + 5) continue; c.fillRect(sx - s / 2, sy - s / 2, s, s); }
+    }
+    if (night > 0.3) { c.globalAlpha = 0.18 * night; const g = s * 3; for (let i = 0; i < LIGHTS.length; i += 3) { if (LIGHTS[i + 2] !== col || dim(i)) continue; const x = LIGHTS[i], y = LIGHTS[i + 1]; const sx = A * x + C * y + E, sy = B * x + Dd * y + F; if (sx < -5 || sy < -5 || sx > cache.width + 5 || sy > cache.height + 5) continue; c.fillRect(sx - g / 2, sy - g / 2, g, g); } }
   }
   c.globalAlpha = 1;
 }
@@ -612,10 +658,17 @@ function snapToStand(o) {
 }
 function updateLive(o, dt, now) {
   const t = Math.min(20, (now - o.bt) / 1000), mv = o.gsms > (o.ground ? 1.5 : 0);
-  const px = o.bx + (mv ? Math.sin(o.trk) * o.gsms * t : 0), py = o.by - (mv ? Math.cos(o.trk) * o.gsms * t : 0), pz = o.ground ? 0 : Math.max(0, o.bz + o.vr * t);
+  let px = o.bx + (mv ? Math.sin(o.trk) * o.gsms * t : 0), py = o.by - (mv ? Math.cos(o.trk) * o.gsms * t : 0);
+  const pz = o.ground ? 0 : Math.max(0, o.bz + o.vr * t);
+  // Taxiën: op de gele middellijn blijven, met de neus langs de lijn (behalve in een bocht die de lijn niet volgt).
+  o.line = null;
+  if (o.ground && !o.push && !o.vehicle && o.gs > 3 && o.gs < 40) {
+    const s = nearTwy(px, py, 18);
+    if (s) { const a = Math.atan2(s.ux, -s.uy), h = Math.cos(a - o.trk) >= 0 ? a : a + Math.PI; if (Math.cos(h - o.trk) > 0.87) { px = s.x; py = s.y; o.line = h; } }
+  }
   const k = 1 - Math.exp(-dt * 2.5);
   o.x = lerp(o.x, px, k); o.y = lerp(o.y, py, k); o.altm = lerp(o.altm, pz, k);
-  const tgt = o.push ? o.nose : o.trk;
+  const tgt = o.push ? o.nose : o.line ?? o.trk;
   if (mv || !o.ground || o.push) o.hdg += (((tgt - o.hdg + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * k;
 }
 async function poll() {
@@ -687,10 +740,18 @@ function detectRunways(now) {
       if (!o.ground && o.vs < -150 && o.ft < 3500 && al < 0 && al > -16000 && cr < 300 - al * 0.03) { o.rwy = code; o.rwyKind = 'arr'; (rwyUse[code] = rwyUse[code] || {}).arr = now; }
       else if (!o.ground && o.vs > 150 && o.ft < 4000 && al > 300 && al < e.len + 9000 && cr < 300 + Math.max(0, al - e.len) * 0.08) { o.rwy = code; o.rwyKind = 'dep'; (rwyUse[code] = rwyUse[code] || {}).dep = now; }
       else if (o.ground && o.gs > 45 && al > -50 && al < e.len + 50 && cr < 40) { o.rwy = code; o.rwyKind = o.prevKind || (o.gs > 0 && o.vs >= 0 ? 'dep' : 'arr'); }
-      if (o.rwy) { o.prevKind = o.rwyKind; break; }
+      if (o.rwy) {
+        o.prevKind = o.rwyKind;
+        // een landing telt bij de laatste 600 voet of op de baan, een start zodra het toestel los is
+        const key = code + o.rwyKind;
+        if (o.logged !== key && (o.rwyKind === 'arr' ? o.ground || o.ft < 600 : !o.ground)) { o.logged = key; MOVES.push({ code, kind: o.rwyKind, t: Date.now(), call: o.call }); }
+        break;
+      }
     }
   }
 }
+const MOVES = []; // landingen en starts van het afgelopen uur, zoals we ze zagen
+setInterval(() => { while (MOVES.length && Date.now() - MOVES[0].t > 3600000) MOVES.shift(); }, 60000);
 const inUse = (code, kind, now) => rwyUse[code] && rwyUse[code][kind] && now - rwyUse[code][kind] < 240000;
 
 // ───────────────────────── wolken & weer ─────────────────────────
@@ -854,15 +915,15 @@ function spriteFrame(fam, i, liv) {
 // Welke van de 32 richtingen: koers ten opzichte van de kijkrichting van de camera (die kijkt naar azimut -rot).
 const frameIndex = (s, hdg, rot) => ((Math.round(((hdg + rot) / rad + 45) / (360 / s.headings)) % s.headings) + s.headings) % s.headings;
 const SUN_SHIFT = { x: -Math.sin(250 * rad) / Math.tan(40 * rad), y: Math.cos(250 * rad) / Math.tan(40 * rad) }; // schaduw per meter hoogte
-function drawSpritePlane(c, o, x, y, z, hdg, k, liv, v = cam, alpha = 1) {
+function drawSpritePlane(c, o, x, y, z, hdg, k, liv, v = cam, alpha = 1, gz = 0) { // gz: hoogte van de grond eronder (een dak)
   const sh = shapeFor(o.type), s = SPR[sh.fam]; if (!s) return false;
   const m = v.zoom * (sh.L / s.L) * k / s.pxPerM; // schermpixels per spritepixel
   const i = frameIndex(s, hdg, v.rot), w = s.frameW * m, h = s.frameH * m;
   c.setTransform(v.dpr || DPR, 0, 0, v.dpr || DPR, 0, 0);
   c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
-  if (z < 600) { // schaduw op de grond, van de zon af, vager naarmate het toestel hoger vliegt
-    const so = Math.min(z, 400) * 0.35, [gx, gy] = S(x + SUN_SHIFT.x * so, y + SUN_SHIFT.y * so, 0, v);
-    c.globalAlpha = alpha * (z < 2 ? 0.32 : clamp(0.26 - z / 2500, 0.06, 0.26));
+  if (z - gz < 600) { // schaduw op de grond, van de zon af, vager naarmate het toestel hoger vliegt
+    const h = z - gz, so = Math.min(h, 400) * 0.35, [gx, gy] = S(x + SUN_SHIFT.x * so, y + SUN_SHIFT.y * so, gz, v);
+    c.globalAlpha = alpha * (h < 2 ? 0.32 : clamp(0.26 - h / 2500, 0.06, 0.26));
     c.drawImage(s.shadow, (i % s.cols) * s.frameW, Math.floor(i / s.cols) * s.frameH, s.frameW, s.frameH, gx - s.ax * m, gy - s.ay * m, w, h);
   }
   const [sx, sy] = S(x, y, z, v);
@@ -935,13 +996,14 @@ function gse(c, x, y, hdg, len, wid, col, cab, beacon) {
   if (beacon && (tNow * 2.2) % 1 < 0.5) { c.fillStyle = beacon; c.fillRect(-0.3, -0.3, 0.6, 0.6); }
 }
 // Een mensje in een geel hesje; met lichtstaven (marshaller) of met een arm omhoog (vleugelwacht).
-function person(c, x, y, wave) {
+function person(c, x, y, wave, z = 0, camera = false, vest = '#e8f03a') {
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  const [fx, fy] = S(x, y, 0), [hx, hy] = S(x, y, 1.75), [sx, sy] = S(x, y, 1.35), px = Math.max(1, cam.zoom);
+  const [fx, fy] = S(x, y, z), [hx, hy] = S(x, y, z + 1.75), [sx, sy] = S(x, y, z + 1.35), px = Math.max(1, cam.zoom);
   c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.25)'; c.lineWidth = 0.5 * px; c.beginPath(); c.moveTo(fx, fy); c.lineTo(fx + 0.9 * px, fy + 0.4 * px); c.stroke();
   c.strokeStyle = '#2b3140'; c.lineWidth = 0.4 * px; c.beginPath(); c.moveTo(fx, fy); c.lineTo(sx, sy); c.stroke();
-  c.strokeStyle = '#e8f03a'; c.lineWidth = 0.55 * px; c.beginPath(); c.moveTo(fx, (fy + sy) / 2); c.lineTo(sx, sy); c.stroke();
+  c.strokeStyle = vest; c.lineWidth = 0.55 * px; c.beginPath(); c.moveTo(fx, (fy + sy) / 2); c.lineTo(sx, sy); c.stroke();
   c.fillStyle = '#e9c6a5'; c.beginPath(); c.arc(hx, hy, 0.22 * px, 0, 7); c.fill();
+  if (camera) { c.fillStyle = '#20242c'; c.fillRect(hx - 0.3 * px, hy - 0.15 * px, 0.6 * px, 0.4 * px); }
   if (wave != null) {
     const a = Math.sin(tNow * 3 + wave) * 0.6;
     c.strokeStyle = '#ff7a1a'; c.lineWidth = 0.22 * px;
@@ -978,10 +1040,61 @@ function drawGroundCrew(c) {
   }
 }
 
+// ───────────────────────── plekjes ─────────────────────────
+// Echte plekken uit OpenStreetMap: de KLM Fokker 100 op het Panoramaterras (het dak van Vertrekhal 1), met bezoekers
+// als het terras open is, en spotters op de spotterplaatsen bij de Polderbaan, de Buitenveldertbaan en de Kaagbaan.
+const roofAt = (x, y) => { let h = 0; for (const b of BLDS) if (b.h > h && Math.abs(b.cx - x) < 400 && Math.abs(b.cy - y) < 400 && pipF(x, y, b.f)) h = b.h; return h; };
+const FOKKER = (() => {
+  const p = P(52.30832, 4.76553), b = BLDS.filter((b) => pipF(p.x, p.y, b.f)).sort((a, b) => b.h - a.h)[0];
+  let hdg = 0; if (b) { let best = 0; const f = b.f, n = f.length / 2; for (let i = 0; i < n; i++) { const j = (i + 1) % n, dx = f[2 * j] - f[2 * i], dy = f[2 * j + 1] - f[2 * i + 1], l = Math.hypot(dx, dy); if (l > best) { best = l; hdg = Math.atan2(dx, -dy); } } }
+  return { x: p.x, y: p.y, z: b ? b.h : 14, hdg, type: 'F100', call: 'KLM' };
+})();
+const TERRACE = (() => { const c = P(52.30889, 4.76567), z = roofAt(c.x, c.y) || FOKKER.z, r = rng(5), out = []; for (let i = 0, tries = 0; i < 16 && tries < 200; tries++) { const x = c.x + (r() - 0.5) * 50, y = c.y + (r() - 0.5) * 50; if (Math.abs(roofAt(x, y) - z) < 0.5) { out.push({ x, y, z, v: ['#d2483c', '#3c6fd2', '#2e2f33', '#e0b13a', '#8a5bd0', '#f2f2f2'][i % 6] }); i++; } } return out; })();
+const SPOTS = [[52.34194, 4.70714, 9], [52.32091, 4.79317, 7], [52.28673, 4.70354, 4], [52.28638, 4.70403, 3]].map(([la, lo, n], k) => {
+  const c = P(la, lo), r = rng(40 + k), cols = ['#d2483c', '#3c6fd2', '#2e2f33', '#e0b13a', '#5a8a3c', '#f2f2f2'];
+  // geparkeerde auto's op de dichtstbijzijnde parkeerstrook of weg (binnen 90 m)
+  const slots = [];
+  for (const [cls, , raw] of D.road) {
+    if (cls < 6) continue; const f = dm(raw);
+    for (let i = 0; i + 3 < f.length; i += 2) {
+      const L = Math.hypot(f[i + 2] - f[i], f[i + 3] - f[i + 1]); if (!L) continue;
+      for (let d = 3; d < L - 3; d += 7) { const x = f[i] + (f[i + 2] - f[i]) * d / L, y = f[i + 1] + (f[i + 3] - f[i + 1]) * d / L; if (Math.hypot(x - c.x, y - c.y) < 90) slots.push({ x, y, h: Math.atan2(f[i + 2] - f[i], -(f[i + 3] - f[i + 1])) + Math.PI / 2 }); }
+    }
+  }
+  slots.sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y));
+  return { x: c.x, y: c.y, people: Array.from({ length: n }, (_, i) => ({ x: c.x + (r() - 0.5) * 24, y: c.y + (r() - 0.5) * 24, v: cols[i % cols.length] })), cars: slots.slice(0, Math.ceil(n / 2)).map((sl, i) => ({ ...sl, col: cols[(i * 2 + 1) % cols.length] })) };
+});
+// Het Panoramaterras is van april tot en met oktober van 7 tot 21 uur open, daarna van 9 tot 17 uur; dicht bij slecht weer.
+const AMS_CLOCK = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Amsterdam', month: 'numeric', hour: 'numeric', hour12: false });
+function terraceOpen() { // hooguit één keer per minuut uitgerekend
+  if (terraceOpen.t && Date.now() - terraceOpen.t < 60000) return terraceOpen.v;
+  const p = AMS_CLOCK.formatToParts(new Date()), m = +p.find((x) => x.type === 'month').value, h = +p.find((x) => x.type === 'hour').value, summer = m >= 4 && m <= 10;
+  terraceOpen.t = Date.now();
+  return (terraceOpen.v = h >= (summer ? 7 : 9) && h < (summer ? 21 : 17) && !(WX && (WX.weather_code >= 45 || WX.wind_speed_10m > 30)));
+}
+function drawPlaces(c) {
+  if (cam.zoom < 0.45) return;
+  const onScreen = (x, y, z = 0) => { const [sx, sy] = S(x, y, z); return sx > -80 && sy > -80 && sx < W + 80 && sy < H + 80; };
+  if (onScreen(FOKKER.x, FOKKER.y, FOKKER.z)) {
+    if (!drawSpritePlane(c, FOKKER, FOKKER.x, FOKKER.y, FOKKER.z, FOKKER.hdg, 1, livOf('KLM'), cam, 1, FOKKER.z)) drawAircraft(c, FOKKER, FOKKER.x, FOKKER.y, FOKKER.z, FOKKER.hdg, 1, livOf('KLM'), cam, 1, tNow);
+    [FOKKER.sx, FOKKER.sy] = S(FOKKER.x, FOKKER.y, FOKKER.z);
+    if (cam.zoom > 1.2 && terraceOpen()) for (const p of TERRACE) person(c, p.x, p.y, null, p.z, false, p.v);
+  } else FOKKER.sx = null;
+  if (cam.zoom < 0.9 || night > 0.6 || (WX && WX.weather_code >= 61)) return;
+  for (const sp of SPOTS) {
+    if (!onScreen(sp.x, sp.y)) continue;
+    for (const car of sp.cars) gse(c, car.x, car.y, car.h, 4.5, 1.9, car.col, 'rgba(30,40,55,.7)', null);
+    // camera's omhoog als er een toestel laag in de buurt is
+    const busy = [...planes.values()].some((o) => !o.ground && !o.vehicle && o.ft < 1500 && Math.hypot(o.x - sp.x, o.y - sp.y) < 2500);
+    if (cam.zoom > 1.2) for (const p of sp.people) person(c, p.x, p.y, null, 0, busy, p.v);
+  }
+}
+
 function drawDynamic(dt) {
   const c = ctx;
   // auto's
   if (cam.zoom > 0.6) for (const car of CARS) { // kleine autootjes, met de weg mee gedraaid
+    if (car.pl.hide.some(([a, b]) => car.d > a && car.d < b)) continue; // onder een viaduct
     const [x, y] = along(car.pl, car.d), [x2, y2] = along(car.pl, Math.min(car.pl.len, car.d + 3));
     const [sx, sy] = S(x, y); if (sx < -10 || sy < -10 || sx > W + 10 || sy > H + 10) continue;
     const a = Math.atan2(y2 - y, x2 - x) || 0;
@@ -994,7 +1107,7 @@ function drawDynamic(dt) {
   }
   // vliegtuigen: grond eerst, dan lucht (ver weg eerst)
   const list = [...planes.values()].sort((a, b) => (a.ground === b.ground ? 0 : a.ground ? -1 : 1) || (a.altm - b.altm) || (depth(a.x, a.y) - depth(b.x, b.y)));
-  drawGroundCrew(c);
+  drawGroundCrew(c); drawPlaces(c);
   if (showTrails) for (const o of list) drawTrail(c, o);
   if (selected && planes.has(selected.id)) drawRouteHint(c, selected);
   for (const o of list) {
@@ -1084,7 +1197,7 @@ const STR = {
     tabArr: 'Naderend', tabDep: 'Vertrekkend', tabGnd: 'Grond', runwaysTitle: 'Start- en landingsbanen',
     light: 'Licht', auto: 'Auto', day: 'Dag', night: 'Nacht', clouds: 'Wolken', cloudsWx: 'Weer', cloudsRing: 'Rand', off: 'Uit',
     tv: 'TV-modus', showLabels: 'Callsigns tonen', showTrails: 'Vliegroutes (sporen)', rotate: 'Draaien', rotL: 'Linksom', rotR: 'Rechtsom', home: 'Beginpositie', language: 'Taal',
-    attribution: 'Kaartdata, gebouwen en baanverlichting © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bijdragers (ODbL)<br>Toestellen: adsb.fi (reserve: adsb.lol)<br>Vluchtschema (met eigen sleutel): Schiphol Flight API<br>Routes &amp; toestelfoto\'s: adsbdb.com / airport-data.com<br>Weer: Open-Meteo<br>Auto\'s, grondpersoneel en dienstwagens zijn geschatte decoratie, geen live verkeer. Brandweerposten: OpenStreetMap.<br>Geïnspireerd door Tiny SFO.',
+    attribution: 'Kaartdata, gebouwen en baanverlichting © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bijdragers (ODbL)<br>Toestellen: adsb.fi (reserve: adsb.lol)<br>Vluchtschema (met eigen sleutel): Schiphol Flight API<br>Routes &amp; toestelfoto\'s: adsbdb.com / airport-data.com<br>Weer: Open-Meteo<br>Auto\'s, grondpersoneel en dienstwagens zijn geschatte decoratie, geen live verkeer. Brandweerposten, Panoramaterras en spotterplaatsen: OpenStreetMap.<br>Geïnspireerd door Tiny SFO.',
     listenAtc: 'Luister naar Schiphol ATC', close: 'Sluiten',
     flight: 'Vlucht', airline: 'Maatschappij', altitude: 'Hoogte', speed: 'Snelheid', vs: 'Klim/daal', squawk: 'Squawk', aircraft: 'Toestel', model: 'Model', reg: 'Registratie', age: 'Leeftijd', owner: 'Eigenaar',
     follow: 'Volgen', following: 'Volgt',
@@ -1105,6 +1218,8 @@ const STR = {
     scheduled: 'Gepland', expected: 'Verwacht', landedAt: 'Geland', offBlockAt: 'Vertrokken van gate', gate: 'Gate', belt: 'Bagageband', statusLbl: 'Status', codeshares: 'Ook als',
     sSCH: 'Gepland', sAIR: 'Onderweg', sEXP: 'Verwacht', sFIR: 'Boven Nederland', sLND: 'Geland', sFIB: 'Bagage op band {0}', sARR: 'Aangekomen', sDIV: 'Uitgeweken', sCNX: 'Geannuleerd', sTOM: 'Morgen',
     sDEL: 'Vertraagd', sWIL: 'Wacht in lounge', sGTO: 'Gate open', sBRD: 'Boarding', sGCL: 'Gate sluit', sGTD: 'Gate dicht', sDEP: 'Vertrokken', sGCH: 'Gatewijziging',
+    perHour: '{0} in het laatste uur', lastLanding: 'laatste landing {0} {1} geleden', lastTakeoff: 'laatste start {0} {1} geleden', rwFoot: 'Baangebruik zoals het hier te zien is (uit ADS-B), geen officiële bron. Lichten van banen die nu niet gebruikt worden, zijn gedimd.',
+    fokker: 'Een echte KLM Fokker 100, op het Panoramaterras op het dak van Vertrekhal 1',
     wxNA: 'niet beschikbaar', wx0: 'helder', wx1: 'licht bewolkt', wx3: 'bewolkt', wx45: 'mist', wx51: 'motregen', wx61: 'regen', wx71: 'sneeuw', wx80: 'buien', wx95: 'onweer',
   },
   en: {
@@ -1113,7 +1228,7 @@ const STR = {
     tabArr: 'Arriving', tabDep: 'Departing', tabGnd: 'Ground', runwaysTitle: 'Runways',
     light: 'Light', auto: 'Auto', day: 'Day', night: 'Night', clouds: 'Clouds', cloudsWx: 'Weather', cloudsRing: 'Edge', off: 'Off',
     tv: 'TV mode', showLabels: 'Show callsigns', showTrails: 'Flight trails', rotate: 'Rotate', rotL: 'Anticlockwise', rotR: 'Clockwise', home: 'Home view', language: 'Language',
-    attribution: 'Map data, buildings and airfield lights © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL)<br>Aircraft: adsb.fi (fallback: adsb.lol)<br>Flight schedule (with your own key): Schiphol Flight API<br>Routes &amp; aircraft photos: adsbdb.com / airport-data.com<br>Weather: Open-Meteo<br>Cars, ground crew and service vehicles are estimated decoration, not live traffic. Fire stations: OpenStreetMap.<br>Inspired by Tiny SFO.',
+    attribution: 'Map data, buildings and airfield lights © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL)<br>Aircraft: adsb.fi (fallback: adsb.lol)<br>Flight schedule (with your own key): Schiphol Flight API<br>Routes &amp; aircraft photos: adsbdb.com / airport-data.com<br>Weather: Open-Meteo<br>Cars, ground crew and service vehicles are estimated decoration, not live traffic. Fire stations, Panorama Terrace and spotting places: OpenStreetMap.<br>Inspired by Tiny SFO.',
     listenAtc: 'Listen to Schiphol ATC', close: 'Close',
     flight: 'Flight', airline: 'Airline', altitude: 'Altitude', speed: 'Speed', vs: 'Climb/descent', squawk: 'Squawk', aircraft: 'Aircraft', model: 'Model', reg: 'Registration', age: 'Age', owner: 'Owner',
     follow: 'Follow', following: 'Following',
@@ -1134,6 +1249,8 @@ const STR = {
     scheduled: 'Scheduled', expected: 'Expected', landedAt: 'Landed', offBlockAt: 'Left the gate', gate: 'Gate', belt: 'Baggage belt', statusLbl: 'Status', codeshares: 'Also as',
     sSCH: 'Scheduled', sAIR: 'Airborne', sEXP: 'Expected', sFIR: 'Over the Netherlands', sLND: 'Landed', sFIB: 'Baggage on belt {0}', sARR: 'Arrived', sDIV: 'Diverted', sCNX: 'Cancelled', sTOM: 'Tomorrow',
     sDEL: 'Delayed', sWIL: 'Wait in lounge', sGTO: 'Gate open', sBRD: 'Boarding', sGCL: 'Gate closing', sGTD: 'Gate closed', sDEP: 'Departed', sGCH: 'Gate change',
+    perHour: '{0} in the last hour', lastLanding: 'last landing {0} {1} ago', lastTakeoff: 'last takeoff {0} {1} ago', rwFoot: 'Runway use as seen here (from ADS-B), not an official source. Lights of runways not in use right now are dimmed.',
+    fokker: 'A real KLM Fokker 100, on the Panorama Terrace on the roof of Departures 1',
     wxNA: 'unavailable', wx0: 'clear', wx1: 'partly cloudy', wx3: 'overcast', wx45: 'fog', wx51: 'drizzle', wx61: 'rain', wx71: 'snow', wx80: 'showers', wx95: 'thunderstorm',
   },
 };
@@ -1172,15 +1289,19 @@ function drawUI() {
   const lv = $('live'); if (mode === 'live') { lv.textContent = t('live'); lv.className = 'pill live'; lv.title = t('source', liveSrc); } else if (mode === 'sim') { lv.textContent = t('sim'); lv.className = 'pill'; lv.title = t('noLive'); }
   $('nFl').textContent = t('counts', arr.filter(o => !o.ground && !o.vehicle).length, arr.filter(o => o.ground && !o.vehicle).length);
   const L = [], Dp = []; for (const code in ENDS) { if (inUse(code, 'arr', now)) L.push(code); if (inUse(code, 'dep', now)) Dp.push(code); }
+  const rk = RUNWAYS.map((r) => r.ends.map((e) => (inUse(e, 'arr', now) ? 'a' : '') + (inUse(e, 'dep', now) ? 'd' : '')).join('')).join(); if (rk !== drawUI.rk) { drawUI.rk = rk; dirty = true; } // lichten en labels
   $('rwyUse').textContent = (L.length ? '↓ ' + L.join(' ') : '') + (L.length && Dp.length ? '  ' : '') + (Dp.length ? '↑ ' + Dp.join(' ') : '') || '–';
   if ($('rwys').classList.contains('open')) renderRunways(now);
   if ($('flights').classList.contains('open')) renderFlights();
   if (selected) { if (!planes.has(selected.id)) select(null); else fillCard(false); }
 }
+const agoShort = (ms) => (ms < 90000 ? t('secs', Math.round(ms / 1000)) : t('mins', Math.round(ms / 60000)));
 function renderRunways(now) {
   $('rwList').innerHTML = RUNWAYS.map((r, i) => {
     const tags = r.ends.map(code => (inUse(code, 'arr', now) ? `<span class="use">${t('landingOn', code)}</span>` : '') + (inUse(code, 'dep', now) ? `<span class="use dep">${t('departingFrom', code)}</span>` : '')).join('');
-    return `<div class="rw" data-i="${i}"><b>${r.name}</b>${tags ? `<div style="display:flex;gap:4px">${tags}</div>` : '<span></span>'}<span>${r.ref} · ${(r.len / 1000).toLocaleString(LOC(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km × ${r.w} m</span></div>`;
+    const mv = MOVES.filter((m) => r.ends.includes(m.code)), last = mv[mv.length - 1];
+    const stat = mv.length ? ` · ${t('perHour', mv.length)} · ${t(last.kind === 'arr' ? 'lastLanding' : 'lastTakeoff', last.code, agoShort(Date.now() - last.t))}` : '';
+    return `<div class="rw" data-i="${i}"><b>${r.name}</b>${tags ? `<div style="display:flex;gap:4px">${tags}</div>` : '<span></span>'}<span>${r.ref} · ${(r.len / 1000).toLocaleString(LOC(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km × ${r.w} m${stat}</span></div>`;
   }).join('');
 }
 function renderFlights() {
@@ -1577,7 +1698,7 @@ cv.addEventListener('pointermove', e => {
   if (dragMode === 'rot') { camT.rot = null; cam.rot += dx * 0.006; cam.tilt = clamp(cam.tilt - dy * 0.003, 0.3, 0.98); }
   else { cam.x -= dx / cam.zoom; cam.y -= dy / cam.zoom; camT.x = camT.y = null; }
 });
-const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) cv.classList.remove('drag'); if (moved < 5 && e.type === 'pointerup') { const o = pickPlane(e.clientX, e.clientY); select(o); if (o && tvMode) { tvMode = false; $('tv').checked = false; } } };
+const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) cv.classList.remove('drag'); if (moved < 5 && e.type === 'pointerup') { const o = pickPlane(e.clientX, e.clientY); if (!o && FOKKER.sx != null && Math.hypot(FOKKER.sx - e.clientX, FOKKER.sy - e.clientY) < 18) toast(t('fokker')); select(o); if (o && tvMode) { tvMode = false; $('tv').checked = false; } } };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('wheel', e => {
   e.preventDefault(); camT.zoom = null;
