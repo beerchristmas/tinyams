@@ -572,9 +572,33 @@ function ingest(list) {
       // Dienstvoertuigen op het platform (follow-me, bevoorrading, ambulance) zenden ook ADS-B uit: categorie C1/C2.
       vehicle: /^C/.test(a.category || '') || ['GND', 'EMER', 'SERV', 'TWR'].includes(a.t), emer: a.category === 'C1' || a.t === 'EMER',
     });
-    if (!o.vehicle && (o.parked || (ground && (a.gs || 0) < 3))) snapToStand(o);
+    if (!o.vehicle && ground) pushback(o, p, now);
+    if (!o.vehicle && !o.push && (o.parked || (ground && (a.gs || 0) < 3))) snapToStand(o);
+    o.rawX = p.x; o.rawY = p.y;
   }
   for (const [id, o] of planes) if (o.live && now - o.seen > 30000) planes.delete(id);
+}
+// Pushback: een toestel dat achteruit van zijn opstelplaats rijdt, wordt geduwd. ADS-B geeft dan soms de
+// bewegingsrichting en soms de neusrichting; we kijken daarom naar hoe het echt beweegt. De neus blijft van de
+// beweging af wijzen, er komt een duwtrekker voor de neus, en de trekker blijft nog even staan als het toestel zelf
+// gaat rijden.
+function pushback(o, p, now) {
+  const st = o.stand; if (!st) return;
+  const half = shapeFor(o.type).L / 2, back = -((p.x - st.x) * st.fx + (p.y - st.y) * st.fy) - half; // meters achteruit van de parkeerplek
+  if (!o.push) {
+    if (o.gs >= 1 && o.gs < 12 && back > 4 && back < 120) o.pushVotes = (o.pushVotes || 0) + 1; else o.pushVotes = 0;
+    if (o.pushVotes >= 2) { o.push = { t0: now }; o.nose = Math.atan2(st.fx, -st.fy); o.pushVotes = 0; }
+    else return;
+  }
+  const dx = p.x - (o.rawX ?? p.x), dy = p.y - (o.rawY ?? p.y), d = Math.hypot(dx, dy), mv = Math.atan2(dx, -dy);
+  if (d > 0.8) { if (Math.cos(mv - o.nose) > 0.5) return endPush(o, now); o.nose = mv + Math.PI; }
+  o.trk = o.nose + Math.PI; // vooruitrekenen in de richting waarin het rijdt
+  if (o.gs > 12 || back > 180 || now - o.push.t0 > 8 * 60000) endPush(o, now);
+}
+function endPush(o, now) {
+  const L = shapeFor(o.type).L, h = o.nose ?? o.hdg;
+  o.tug = { x: o.x + Math.sin(h) * (L / 2 + 5), y: o.y - Math.cos(h) * (L / 2 + 5), hdg: h, until: now + 25000 };
+  o.push = null; o.stand = null;
 }
 // Een stilstaand toestel staat netjes op zijn opstelplaats: neus bij de stopmarkering, met de neus naar de pier.
 function snapToStand(o) {
@@ -591,7 +615,8 @@ function updateLive(o, dt, now) {
   const px = o.bx + (mv ? Math.sin(o.trk) * o.gsms * t : 0), py = o.by - (mv ? Math.cos(o.trk) * o.gsms * t : 0), pz = o.ground ? 0 : Math.max(0, o.bz + o.vr * t);
   const k = 1 - Math.exp(-dt * 2.5);
   o.x = lerp(o.x, px, k); o.y = lerp(o.y, py, k); o.altm = lerp(o.altm, pz, k);
-  if (mv || !o.ground) o.hdg += (((o.trk - o.hdg + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * k;
+  const tgt = o.push ? o.nose : o.trk;
+  if (mv || !o.ground || o.push) o.hdg += (((tgt - o.hdg + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * k;
 }
 async function poll() {
   try {
@@ -887,6 +912,72 @@ function redrawOccluders(c, list) {
   litFaces = keep;
 }
 
+// ───────────────────────── grondpersoneel ─────────────────────────
+// Kleine dingen rond de toestellen: de duwtrekker en twee vleugelwachters bij een pushback, een marshaller op een
+// opstelplaats zonder brug, wat dienstwagens bij een geparkeerd toestel, en crashtenders bij de drie brandweerposten
+// van Schiphol (posities uit OpenStreetMap). Geschatte decoratie, net als de auto's.
+const FIRE = [[52.30061, 4.77445], [52.3366, 4.71476], [52.31916, 4.75312]].map(([la, lo]) => {
+  const c = P(la, lo); let best = [1e9, 0, 0];
+  for (const g of TWYS) for (let i = 0; i + 3 < g.length; i += 2) { const r = distSeg(c.x, c.y, g[i], g[i + 1], g[i + 2], g[i + 3]); if (r[0] < best[0]) best = r; }
+  const L = Math.hypot(best[1] - c.x, best[2] - c.y) || 1, ux = (best[1] - c.x) / L, uy = (best[2] - c.y) / L;
+  const bld = BLDS.find((b) => pipF(c.x, c.y, b.f)); let out = 18; // uit het gebouw, naar de taxibaan toe
+  if (bld) { out = 4; while (out < 80 && pipF(c.x + ux * out, c.y + uy * out, bld.f)) out += 2; out += 10; }
+  return [-7, 0, 7].map((k) => ({ x: c.x + ux * out - uy * k, y: c.y + uy * out + ux * k, hdg: Math.atan2(ux, -uy) }));
+}).flat();
+const hash01 = (s, k) => { let h = 2166136261 ^ k; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return ((h >>> 0) % 1000) / 1000; };
+// Een voertuigje van bovenaf (meters), in de stijl van de dienstwagens: schaduw, bak, cabine, zwaailicht.
+function gse(c, x, y, hdg, len, wid, col, cab, beacon) {
+  aff(c, 0.9); c.translate(x, y); c.rotate(hdg - Math.PI / 2);
+  c.fillStyle = 'rgba(0,0,0,.26)'; c.beginPath(); c.roundRect(-len / 2 + 0.4, -wid / 2 + 0.3, len, wid, 0.4); c.fill();
+  c.fillStyle = col; c.beginPath(); c.roundRect(-len / 2, -wid / 2, len, wid, 0.4); c.fill();
+  c.strokeStyle = 'rgba(40,40,40,.45)'; c.lineWidth = 0.12; c.stroke();
+  if (cab) { c.fillStyle = cab; c.fillRect(len / 2 - Math.min(2, len * 0.3), -wid / 2 + 0.2, Math.min(1.6, len * 0.25), wid - 0.4); }
+  if (beacon && (tNow * 2.2) % 1 < 0.5) { c.fillStyle = beacon; c.fillRect(-0.3, -0.3, 0.6, 0.6); }
+}
+// Een mensje in een geel hesje; met lichtstaven (marshaller) of met een arm omhoog (vleugelwacht).
+function person(c, x, y, wave) {
+  c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const [fx, fy] = S(x, y, 0), [hx, hy] = S(x, y, 1.75), [sx, sy] = S(x, y, 1.35), px = Math.max(1, cam.zoom);
+  c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.25)'; c.lineWidth = 0.5 * px; c.beginPath(); c.moveTo(fx, fy); c.lineTo(fx + 0.9 * px, fy + 0.4 * px); c.stroke();
+  c.strokeStyle = '#2b3140'; c.lineWidth = 0.4 * px; c.beginPath(); c.moveTo(fx, fy); c.lineTo(sx, sy); c.stroke();
+  c.strokeStyle = '#e8f03a'; c.lineWidth = 0.55 * px; c.beginPath(); c.moveTo(fx, (fy + sy) / 2); c.lineTo(sx, sy); c.stroke();
+  c.fillStyle = '#e9c6a5'; c.beginPath(); c.arc(hx, hy, 0.22 * px, 0, 7); c.fill();
+  if (wave != null) {
+    const a = Math.sin(tNow * 3 + wave) * 0.6;
+    c.strokeStyle = '#ff7a1a'; c.lineWidth = 0.22 * px;
+    for (const sg of [-1, 1]) { c.beginPath(); c.moveTo(sx + sg * 0.25 * px, sy); c.lineTo(sx + sg * (0.5 + 0.4 * Math.cos(a)) * px, sy - (0.5 + 0.6 * Math.sin(a + sg)) * px); c.stroke(); }
+  }
+}
+function drawGroundCrew(c) {
+  if (cam.zoom < 0.7) return;
+  const now = performance.now(), near = (x, y) => { const [sx, sy] = S(x, y); return sx > -40 && sy > -40 && sx < W + 40 && sy < H + 40; };
+  for (const f of FIRE) if (near(f.x, f.y)) gse(c, f.x, f.y, f.hdg, 12, 3, '#c8261e', '#2a3340', null);
+  for (const o of planes.values()) {
+    if (!o.live || o.vehicle || !o.ground || !near(o.x, o.y)) continue;
+    const sh = shapeFor(o.type), hx = Math.sin(o.hdg), hy = -Math.cos(o.hdg), rx = -hy, ry = hx, L = sh.L, R = sh.F.r * 1.18;
+    const at = (u, v) => [o.x + hx * u + rx * v, o.y + hy * u + ry * v];
+    if (o.push) { // trekker onder de neus, vleugelwachters bij de vleugeltips
+      gse(c, ...at(L / 2 + 2.6, 0), o.hdg + Math.PI, 6.2, 2.9, '#f2c230', '#2a3340', '#ff9f1a');
+      if (cam.zoom > 1.2 && now - o.push.t0 < 90000) for (const sg of [-1, 1]) person(c, ...at(-L * 0.05, sg * (sh.Sp / 2 + 2)), null);
+      continue;
+    }
+    if (o.tug && now < o.tug.until) gse(c, o.tug.x, o.tug.y, o.tug.hdg, 6.2, 2.9, '#f2c230', '#2a3340', '#ff9f1a');
+    const st = o.stand, parked = st && o.gs < 2;
+    // marshaller: op een opstelplaats zonder brug, als het toestel aan komt rijden en nog even daarna
+    if (st && !st.bridge && cam.zoom > 1.2) {
+      const dist = Math.hypot(o.x - st.x, o.y - st.y), facing = hx * st.fx + hy * st.fy;
+      if (parked) o.parkedAt ??= now; else o.parkedAt = null;
+      if ((!parked && o.gs < 15 && dist < 90 && facing > 0.85) || (parked && now - o.parkedAt < 60000)) person(c, st.x + st.fx * 7, st.y + st.fy * 7, 0);
+    }
+    if (!parked || !'nwqr'.includes(sh.fam) || cam.zoom < 1) continue;
+    // dienstwagens bij een geparkeerd toestel: bagageband achter rechts, catering voor rechts, tankwagen onder de vleugel
+    const id = o.hex || o.id;
+    if (hash01(id, 1) < 0.7) gse(c, ...at(-L * 0.33, R + 3.2), o.hdg - Math.PI / 2 + 0.5, 7, 1.9, '#d9dcdf', '#2a3340', '#ff9f1a');
+    if (hash01(id, 2) < 0.45) gse(c, ...at(L * 0.3, R + 3.4), o.hdg - Math.PI / 2, 7.5, 2.6, '#f4f5f2', '#2a3340', '#ff9f1a');
+    if (hash01(id, 3) < 0.35) gse(c, ...at(L * 0.02, sh.Sp * 0.32), o.hdg, 9, 2.6, '#e6e7e3', '#2a3340', '#ff9f1a');
+  }
+}
+
 function drawDynamic(dt) {
   const c = ctx;
   // auto's
@@ -903,6 +994,7 @@ function drawDynamic(dt) {
   }
   // vliegtuigen: grond eerst, dan lucht (ver weg eerst)
   const list = [...planes.values()].sort((a, b) => (a.ground === b.ground ? 0 : a.ground ? -1 : 1) || (a.altm - b.altm) || (depth(a.x, a.y) - depth(b.x, b.y)));
+  drawGroundCrew(c);
   if (showTrails) for (const o of list) drawTrail(c, o);
   if (selected && planes.has(selected.id)) drawRouteHint(c, selected);
   for (const o of list) {
@@ -992,7 +1084,7 @@ const STR = {
     tabArr: 'Naderend', tabDep: 'Vertrekkend', tabGnd: 'Grond', runwaysTitle: 'Start- en landingsbanen',
     light: 'Licht', auto: 'Auto', day: 'Dag', night: 'Nacht', clouds: 'Wolken', cloudsWx: 'Weer', cloudsRing: 'Rand', off: 'Uit',
     tv: 'TV-modus', showLabels: 'Callsigns tonen', showTrails: 'Vliegroutes (sporen)', rotate: 'Draaien', rotL: 'Linksom', rotR: 'Rechtsom', home: 'Beginpositie', language: 'Taal',
-    attribution: 'Kaartdata, gebouwen en baanverlichting © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bijdragers (ODbL)<br>Toestellen: adsb.fi (reserve: adsb.lol)<br>Vluchtschema (met eigen sleutel): Schiphol Flight API<br>Routes &amp; toestelfoto\'s: adsbdb.com / airport-data.com<br>Weer: Open-Meteo<br>Auto\'s zijn geschatte decoratie, geen live verkeer.<br>Geïnspireerd door Tiny SFO.',
+    attribution: 'Kaartdata, gebouwen en baanverlichting © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bijdragers (ODbL)<br>Toestellen: adsb.fi (reserve: adsb.lol)<br>Vluchtschema (met eigen sleutel): Schiphol Flight API<br>Routes &amp; toestelfoto\'s: adsbdb.com / airport-data.com<br>Weer: Open-Meteo<br>Auto\'s, grondpersoneel en dienstwagens zijn geschatte decoratie, geen live verkeer. Brandweerposten: OpenStreetMap.<br>Geïnspireerd door Tiny SFO.',
     listenAtc: 'Luister naar Schiphol ATC', close: 'Sluiten',
     flight: 'Vlucht', airline: 'Maatschappij', altitude: 'Hoogte', speed: 'Snelheid', vs: 'Klim/daal', squawk: 'Squawk', aircraft: 'Toestel', model: 'Model', reg: 'Registratie', age: 'Leeftijd', owner: 'Eigenaar',
     follow: 'Volgen', following: 'Volgt',
@@ -1021,7 +1113,7 @@ const STR = {
     tabArr: 'Arriving', tabDep: 'Departing', tabGnd: 'Ground', runwaysTitle: 'Runways',
     light: 'Light', auto: 'Auto', day: 'Day', night: 'Night', clouds: 'Clouds', cloudsWx: 'Weather', cloudsRing: 'Edge', off: 'Off',
     tv: 'TV mode', showLabels: 'Show callsigns', showTrails: 'Flight trails', rotate: 'Rotate', rotL: 'Anticlockwise', rotR: 'Clockwise', home: 'Home view', language: 'Language',
-    attribution: 'Map data, buildings and airfield lights © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL)<br>Aircraft: adsb.fi (fallback: adsb.lol)<br>Flight schedule (with your own key): Schiphol Flight API<br>Routes &amp; aircraft photos: adsbdb.com / airport-data.com<br>Weather: Open-Meteo<br>Cars are estimated decoration, not live traffic.<br>Inspired by Tiny SFO.',
+    attribution: 'Map data, buildings and airfield lights © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL)<br>Aircraft: adsb.fi (fallback: adsb.lol)<br>Flight schedule (with your own key): Schiphol Flight API<br>Routes &amp; aircraft photos: adsbdb.com / airport-data.com<br>Weather: Open-Meteo<br>Cars, ground crew and service vehicles are estimated decoration, not live traffic. Fire stations: OpenStreetMap.<br>Inspired by Tiny SFO.',
     listenAtc: 'Listen to Schiphol ATC', close: 'Close',
     flight: 'Flight', airline: 'Airline', altitude: 'Altitude', speed: 'Speed', vs: 'Climb/descent', squawk: 'Squawk', aircraft: 'Aircraft', model: 'Model', reg: 'Registration', age: 'Age', owner: 'Owner',
     follow: 'Follow', following: 'Following',
