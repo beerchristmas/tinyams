@@ -542,6 +542,13 @@ function snapToStand(o) {
   o.bx = best.x - best.fx * half; o.by = best.y - best.fy * half; o.gsms = 0;
   o.trk = Math.atan2(best.fx, -best.fy);
   if (o.stand !== best) { o.x = o.bx; o.y = o.by; o.hdg = o.trk; o.stand = best; }
+  // Eén toestel per opstelplaats: van twee toestellen op dezelfde plek is de oudste herinnering al vertrokken.
+  for (const [id, q] of planes) {
+    if (q === o || q.stand !== best) continue;
+    const age = (x) => (x.parked ? x.seenAgo : 0); // live gezien = 0 s oud
+    planes.delete(age(q) >= age(o) ? id : o.id);
+    if (!planes.has(o.id)) return;
+  }
 }
 function updateLive(o, dt, now) {
   const t = Math.min(20, (now - o.bt) / 1000), mv = o.gsms > (o.ground ? 1.5 : 0);

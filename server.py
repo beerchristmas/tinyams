@@ -71,6 +71,11 @@ def update_parked(ac):
             keep = {k: a.get(k) for k in ("hex", "flight", "r", "t", "desc", "year", "ownOp", "lat", "lon", "track", "true_heading")}
             keep["flight"] = (keep["flight"] or "").replace("@", "").strip() or _parked.get(hx, {}).get("flight")  # "@@@@@@@@" = geen vluchtnaam
             _parked[hx] = {**keep, "since": _parked.get(hx, {}).get("since", now), "last": now}
+            # Een stand heeft maar plek voor een toestel: een ouder geparkeerd toestel op (bijna) dezelfde plek is
+            # dus al vertrokken zonder dat we het zagen rijden. Weg ermee, anders staan ze over elkaar heen.
+            for other in [h for h, p in _parked.items() if h != hx and abs(p["lat"] - lat) < 0.0004 and abs(p["lon"] - lon) < 0.0006
+                          and ((p["lat"] - lat) * 111320) ** 2 + ((p["lon"] - lon) * 68000) ** 2 < 35 ** 2]:
+                del _parked[other]
         else:
             _parked.pop(hx, None)  # rijdt of vliegt: niet meer geparkeerd
     for hx in [h for h, p in _parked.items() if now - p["last"] > PARK_HOURS * 3600]:
