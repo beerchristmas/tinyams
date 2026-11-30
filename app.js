@@ -573,12 +573,28 @@ async function wantAircraft(hex) { if (!hex || acInfo.has(hex)) return; acInfo.s
 
 // simulatie (zonder server)
 let simT = 0, simNext = 0, simN = 0;
-const SIM_AL = [['KLM', ['B738', 'B739', 'B77W', 'B789', 'B78X', 'A21N', 'A333']], ['KLC', ['E190', 'E195', 'E295', 'E75L']], ['TRA', ['B738', 'A21N']], ['EZY', ['A320', 'A21N']], ['DLH', ['A20N', 'A321']], ['BAW', ['A320', 'A321']], ['DAL', ['A339', 'B764']], ['UAE', ['B77W', 'A388']], ['SAS', ['A20N']], ['CPA', ['A359']], ['MPH', ['B744']], ['TAP', ['A20N']], ['SWR', ['BCS3']]];
-const SIM_CITY = [['LHR', 'Londen'], ['CDG', 'Parijs'], ['BCN', 'Barcelona'], ['JFK', 'New York'], ['DXB', 'Dubai'], ['CPH', 'Kopenhagen'], ['FRA', 'Frankfurt'], ['LIS', 'Lissabon'], ['HKG', 'Hongkong'], ['ATL', 'Atlanta'], ['ZRH', 'Zürich'], ['MAD', 'Madrid']];
+// Elke maatschappij met haar eigen toestellen, bestemmingen vanaf Schiphol en registratieprefix, zodat de simulatie klopt.
+const SIM_CITY = { LHR: 'Londen', LGW: 'Londen', CDG: 'Parijs', BCN: 'Barcelona', JFK: 'New York', ATL: 'Atlanta', DTW: 'Detroit', DXB: 'Dubai', CPH: 'Kopenhagen', OSL: 'Oslo', FRA: 'Frankfurt', MUC: 'München', LIS: 'Lissabon', OPO: 'Porto', HKG: 'Hongkong', ZRH: 'Zürich', MAD: 'Madrid', AGP: 'Málaga', ALC: 'Alicante', BSL: 'Bazel', MIA: 'Miami', NBO: 'Nairobi', BLL: 'Billund', BRS: 'Bristol' };
+const SIM_AL = [
+  ['KLM', ['B738', 'B739', 'B77W', 'B789', 'B78X', 'A21N', 'A333'], ['LHR', 'CDG', 'BCN', 'JFK', 'ATL', 'HKG', 'LIS', 'MAD', 'NBO'], 'PH-'],
+  ['KLC', ['E190', 'E195', 'E295', 'E75L'], ['LHR', 'CPH', 'OSL', 'ZRH', 'FRA', 'MUC', 'BLL', 'BRS'], 'PH-'],
+  ['TRA', ['B738', 'A21N'], ['BCN', 'AGP', 'ALC', 'LIS', 'OPO', 'MAD'], 'PH-'],
+  ['EZY', ['A320', 'A21N'], ['LGW', 'BSL', 'BRS', 'LIS', 'AGP'], 'G-E'],
+  ['DLH', ['A20N', 'A321'], ['FRA', 'MUC'], 'D-AI'],
+  ['BAW', ['A320', 'A321'], ['LHR'], 'G-EU'],
+  ['DAL', ['A339', 'B764'], ['ATL', 'JFK', 'DTW'], 'N8'],
+  ['UAE', ['B77W', 'A388'], ['DXB'], 'A6-E'],
+  ['SAS', ['A20N'], ['CPH', 'OSL'], 'SE-R'],
+  ['CPA', ['A359'], ['HKG'], 'B-L'],
+  ['MPH', ['B744'], ['MIA', 'NBO'], 'PH-'],
+  ['TAP', ['A20N'], ['LIS', 'OPO'], 'CS-T'],
+  ['SWR', ['BCS3'], ['ZRH'], 'HB-J'],
+];
+const rndCh = (n) => Array.from({ length: n }, () => String.fromCharCode(65 + Math.random() * 26 | 0)).join('');
 function simPlane(kind, code, progress = 0) {
   const e = ENDS[code]; if (!e) return;
-  const [al, types] = SIM_AL[Math.random() * SIM_AL.length | 0], city = SIM_CITY[Math.random() * SIM_CITY.length | 0];
-  const o = { id: 'sim' + (simN++), live: false, kind, e, s: kind === 'arr' ? -16000 + progress * 16000 : progress * 9000, v: kind === 'arr' ? 72 : progress > 0 ? 80 : 0, call: al + (100 + Math.random() * 1800 | 0), type: types[Math.random() * types.length | 0], reg: 'PH-' + String.fromCharCode(65 + Math.random() * 26 | 0, 65 + Math.random() * 26 | 0, 65 + Math.random() * 26 | 0), altm: 0, trail: [], alpha: 1, hdg: Math.atan2(e.fx, -e.fy), simRoute: kind === 'arr' ? [city, ['AMS', 'Amsterdam']] : [['AMS', 'Amsterdam'], city] };
+  const [al, types, dests, regp] = SIM_AL[Math.random() * SIM_AL.length | 0], code3 = dests[Math.random() * dests.length | 0], city = [code3, SIM_CITY[code3]];
+  const o = { id: 'sim' + (simN++), live: false, kind, e, s: kind === 'arr' ? -16000 + progress * 16000 : progress * 9000, v: kind === 'arr' ? 72 : progress > 0 ? 80 : 0, call: al + (100 + Math.random() * 1800 | 0), type: types[Math.random() * types.length | 0], reg: regp + (regp === 'N8' ? String(10 + Math.random() * 89 | 0) + 'DN' : rndCh(5 - regp.replace('-', '').length)), altm: 0, trail: [], alpha: 1, hdg: Math.atan2(e.fx, -e.fy), simRoute: kind === 'arr' ? [city, ['AMS', 'Amsterdam']] : [['AMS', 'Amsterdam'], city] };
   planes.set(o.id, o);
 }
 function seedSim() { simPlane('arr', '18R', 0.25); simPlane('arr', '06', 0.6); simPlane('arr', '18R', 0.85); simPlane('dep', '24', 0.3); simPlane('dep', '36L', 0.05); }
