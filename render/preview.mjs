@@ -9,13 +9,14 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'applic
 const server = createServer(async (req, res) => {
   const path = join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
   if (!path.startsWith(ROOT)) return res.writeHead(403).end();
-  try { res.writeHead(200, { 'content-type': TYPES[extname(path)] || 'application/octet-stream' }).end(await readFile(path)); } catch { res.writeHead(404).end(); }
+  let body; try { body = await readFile(path); } catch { return res.writeHead(404).end(); } res.writeHead(200, { 'content-type': TYPES[extname(path)] || 'application/octet-stream' }).end(body);
 });
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1800, height: 1250 } });
 page.on('pageerror', (e) => console.error('page error:', e.message));
-await page.goto(`http://127.0.0.1:${server.address().port}/render/preview.html`);
+const dir = process.argv[3] || '../planes';
+await page.goto(`http://127.0.0.1:${server.address().port}/render/preview.html?dir=${encodeURIComponent(dir)}`);
 await page.waitForFunction(() => window.done, null, { timeout: 60_000 });
 const out = process.argv[2] || join(ROOT, 'out', 'planes-preview.png');
 await page.locator('#c').screenshot({ path: out });

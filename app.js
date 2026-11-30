@@ -523,7 +523,7 @@ function ingest(list) {
     if (!o) { o = { id, live: true, x: p.x, y: p.y, altm: Math.max(0, ft * 0.3048), hdg: trk, trail: [] }; planes.set(id, o); }
     Object.assign(o, {
       bx: p.x, by: p.y, bz: Math.max(0, ft * 0.3048), bt: now - (a.seen_pos || 0) * 1000, trk, gsms: (a.gs || 0) * 0.5144, vr: (a.baro_rate ?? a.geom_rate ?? 0) * 0.00508,
-      call: (a.flight || '').trim() || a.r || a.hex.toUpperCase(), type: a.t || '', reg: a.r || '', desc: a.desc || '', year: a.year || '', owner: a.ownOp || '',
+      call: (a.flight || '').replace(/@/g, '').trim() || a.r || a.hex.toUpperCase(), type: a.t || '', reg: a.r || '', desc: a.desc || '', year: a.year || '', owner: a.ownOp || '',
       ground, ft, gs: a.gs || 0, vs: a.baro_rate ?? a.geom_rate ?? 0, seen: now, seenAgo: a.seen || 0, hex: a.hex, squawk: a.squawk || '', lat: a.lat, lon: a.lon,
       parked: !!a.parked,
       // Dienstvoertuigen op het platform (follow-me, bevoorrading, ambulance) zenden ook ADS-B uit: categorie C1/C2.

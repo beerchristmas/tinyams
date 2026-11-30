@@ -69,6 +69,7 @@ def update_parked(ac):
         at_airport = AIRPORT[0] < lat < AIRPORT[1] and AIRPORT[2] < lon < AIRPORT[3]
         if on_ground and at_airport and (a.get("gs") or 0) < 3:
             keep = {k: a.get(k) for k in ("hex", "flight", "r", "t", "desc", "year", "ownOp", "lat", "lon", "track", "true_heading")}
+            keep["flight"] = (keep["flight"] or "").replace("@", "").strip() or _parked.get(hx, {}).get("flight")  # "@@@@@@@@" = geen vluchtnaam
             _parked[hx] = {**keep, "since": _parked.get(hx, {}).get("since", now), "last": now}
         else:
             _parked.pop(hx, None)  # rijdt of vliegt: niet meer geparkeerd
