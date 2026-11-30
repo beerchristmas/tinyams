@@ -10,7 +10,9 @@ import * as THREE from 'three';
 
 THREE.ColorManagement.enabled = false;
 
-const SUN_AZIMUTH = 250, SUN_ELEVATION = 40, CAMERA_ELEVATION = 30; // keep in sync with render/scene.js
+const SUN_AZIMUTH = 250, SUN_ELEVATION = 40; // keep in sync with render/scene.js
+// The camera's angle above the horizon: 30 for the isometric map, another for a viewer with a steeper camera (?elev=40).
+const CAMERA_ELEVATION = parseFloat(new URLSearchParams(location.search).get('elev') || '30');
 const PX_PER_M = 6;
 const HEADINGS = 32;
 const deg = Math.PI / 180;

@@ -7,7 +7,10 @@ import { extname, join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const OUT = join(ROOT, 'viewer', 'planes');
+const argv = process.argv.slice(2);
+const opt = (k, d) => { const i = argv.indexOf(`--${k}`); if (i < 0) return d; const v = argv[i + 1]; argv.splice(i, 2); return v; };
+const OUT = resolve(opt('out', join(ROOT, 'viewer', 'planes')));
+const ELEV = opt('elev', '30');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript' };
 
 const server = createServer(async (req, res) => {
@@ -19,10 +22,10 @@ await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const browser = await chromium.launch({ headless: true, args: ['--use-angle=metal', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.error('page error:', e.message));
-await page.goto(`http://127.0.0.1:${server.address().port}/render/planes.html`);
+await page.goto(`http://127.0.0.1:${server.address().port}/render/planes.html?elev=${ELEV}`);
 await page.waitForFunction(() => window.ready, null, { timeout: 60_000 });
 
-const fams = process.argv.slice(2).length ? process.argv.slice(2) : ['n', 'w', 'q', 'r', 't', 'b', 'g', 'h'];
+const fams = argv.length ? argv : ['n', 'w', 'q', 'r', 't', 'b', 'g', 'h'];
 await mkdir(OUT, { recursive: true });
 const index = {};
 for (const fam of fams) {
