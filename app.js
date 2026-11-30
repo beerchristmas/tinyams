@@ -110,10 +110,13 @@ const BRIDGES = [], STANDS = [];
     let fx = nose[0] - tail[0], fy = nose[1] - tail[1]; const L = Math.hypot(fx, fy) || 1; fx /= L; fy /= L;
     const s = 1.8, q = (u, v) => [nose[0] + fx * u - fy * v, nose[1] + fy * u + fx * v];
     SQ.moveTo(...q(s, s)); SQ.lineTo(...q(s, -s)); SQ.lineTo(...q(-s, -s)); SQ.lineTo(...q(-s, s)); SQ.closePath();
-    STANDS.push({ ref, x: nose[0], y: nose[1], fx, fy });
+    const st = { ref, x: nose[0], y: nose[1], fx, fy }; STANDS.push(st);
     if (nt[0] < 55 && nt[0] > 6) { // brug van gevel naar de voordeur (links achter de neus)
       const lx = fy, ly = -fx, door = [nose[0] - fx * 7 + lx * 2.2, nose[1] - fy * 7 + ly * 2.2];
-      const g = nearestTerm(...door); BRIDGES.push({ ax: g[1], ay: g[2], bx: door[0] + lx * 2, by: door[1] + ly * 2 });
+      const g = nearestTerm(...door), bx = door[0] + lx * 2, by = door[1] + ly * 2, L = Math.hypot(bx - g[1], by - g[2]) || 1, k = Math.max(9, L * 0.6) / L;
+      // In rust staat de brug ingeschoven; dockBridges() schuift hem uit naar de deur van het toestel dat er staat.
+      const br = { ax: g[1], ay: g[2], bx: g[1] + (bx - g[1]) * k, by: g[2] + (by - g[2]) * k, stand: st };
+      br.rx = br.bx; br.ry = br.by; st.bridge = br; BRIDGES.push(br);
     }
   }
   for (const raw of D.jetb) { const f = dm(raw); for (let i = 0; i + 3 < f.length; i += 2) BRIDGES.push({ ax: f[i], ay: f[i + 1], bx: f[i + 2], by: f[i + 3] }); }
@@ -357,6 +360,28 @@ function drawBridge(c, b) {
   ];
   parts.sort((p, q) => p.d - q.d);
   for (const p of parts) p.f();
+}
+// Welke brug aan welk toestel vastzit. Een geparkeerd straalvliegtuig op een opstelplaats met een brug krijgt die brug
+// aan zijn linker voordeur (deur 1L): die zit bij een smalle romp zo'n 14% van de lengte achter de neus, bij een brede
+// zo'n 12,5%. Verandert er iets, dan wordt de vaste laag opnieuw getekend.
+let dockKey = '';
+function dockBridges() {
+  const docked = new Map();
+  for (const o of planes.values()) {
+    const st = o.stand; if (!st || !st.bridge || !o.live || o.vehicle || !o.ground || o.gs > 2) continue;
+    const sh = shapeFor(o.type); if (!'nwqr'.includes(sh.fam) || Math.hypot(o.bx - (st.x - st.fx * sh.L / 2), o.by - (st.y - st.fy * sh.L / 2)) > 3) continue;
+    docked.set(st.bridge, o);
+  }
+  const key = [...docked].map(([b, o]) => b.stand.ref + ':' + o.type).sort().join();
+  if (key === dockKey) return; dockKey = key;
+  for (const b of BRIDGES) {
+    if (!b.stand) continue;
+    const o = docked.get(b); b.plane = o || null;
+    if (!o) { b.bx = b.rx; b.by = b.ry; continue; }
+    const st = b.stand, sh = shapeFor(o.type), d = sh.L * (sh.fam === 'w' || sh.fam === 'q' ? 0.125 : 0.14), r = sh.F.r * 1.18 + 0.3;
+    b.bx = st.x - st.fx * d + st.fy * r; b.by = st.y - st.fy * d - st.fx * r;
+  }
+  dirty = true;
 }
 const ngonPts = (cx, cy, r, n) => { const a = []; for (let i = 0; i < n; i++) a.push([cx + Math.cos((i / n) * 2 * Math.PI) * r, cy + Math.sin((i / n) * 2 * Math.PI) * r]); return a; };
 function mapLabel(c, t, x, y, size) { c.font = `600 ${size}px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3; c.strokeStyle = 'rgba(30,35,45,.55)'; c.strokeText(t, x, y); c.fillStyle = 'rgba(255,255,255,.92)'; c.fillText(t, x, y); }
@@ -743,7 +768,7 @@ function frame(now) {
     if (!o.ground && o.altm > 5) { const t = o.trail, l = t[t.length - 1]; if (!l || Math.hypot(l.x - o.x, l.y - o.y) > 150) { t.push({ x: o.x, y: o.y, z: o.altm }); if (t.length > 80) t.shift(); } }
     if (o.live) wantRoute(o.call);
   }
-  if (now - lastDetect > 1000) { detectRunways(now); lastDetect = now; }
+  if (now - lastDetect > 1000) { detectRunways(now); dockBridges(); lastDetect = now; }
   for (const car of CARS) { car.d += car.v * dt; if (car.d > car.pl.len) car.d = 0; }
   const alt = sunAlt(Date.now(), 52.31, 4.76), tgt = lightMode === 'day' ? 0 : lightMode === 'night' ? 1 : clamp((4 - alt) / 10, 0, 1);
   const nn = lerp(night, tgt, 1 - Math.exp(-dt * 3)); if (Math.abs(nn - night) > 0.0005) night = nn;
@@ -851,10 +876,14 @@ function redrawOccluders(c, list) {
       if (depth(b.cx, b.cy) > d0 + 2) picked.add(b);
     }
   }
-  if (!picked.size) return;
+  // een brug die vóór zijn toestel langs loopt, hoort er ook overheen
+  const front = [];
+  for (const o of ground) for (const b of BRIDGES) if (b.plane === o && depth((b.ax + b.bx) / 2, (b.ay + b.by) / 2) > depth(o.x, o.y)) front.push(b);
+  if (!picked.size && !front.length) return;
   const keep = litFaces; litFaces = [];
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  for (const b of [...picked].sort((a, b) => depth(a.cx, a.cy) - depth(b.cx, b.cy))) drawBuilding(c, b);
+  const items = [...[...picked].map((b) => [depth(b.cx, b.cy), () => drawBuilding(c, b)]), ...front.map((b) => [depth((b.ax + b.bx) / 2, (b.ay + b.by) / 2), () => drawBridge(c, b)])];
+  for (const [, f] of items.sort((a, b) => a[0] - b[0])) { c.setTransform(DPR, 0, 0, DPR, 0, 0); f(); }
   litFaces = keep;
 }
 
