@@ -604,7 +604,12 @@ function simPlane(kind, code, progress = 0) {
   const o = { id: 'sim' + (simN++), live: false, kind, e, s: kind === 'arr' ? -16000 + progress * 16000 : progress * 9000, v: kind === 'arr' ? 72 : progress > 0 ? 80 : 0, call: al + (100 + Math.random() * 1800 | 0), type: types[Math.random() * types.length | 0], reg: regp + (regp === 'N8' ? String(10 + Math.random() * 89 | 0) + 'DN' : rndCh(5 - regp.replace('-', '').length)), altm: 0, trail: [], alpha: 1, hdg: Math.atan2(e.fx, -e.fy), simRoute: kind === 'arr' ? [city, ['AMS', 'Amsterdam']] : [['AMS', 'Amsterdam'], city] };
   planes.set(o.id, o);
 }
-function seedSim() { simPlane('arr', '18R', 0.25); simPlane('arr', '06', 0.6); simPlane('arr', '18R', 0.85); simPlane('dep', '24', 0.3); simPlane('dep', '36L', 0.05); }
+// Zuidelijke baanconfiguratie, zoals Schiphol die vaak gebruikt: landen op de Polderbaan (18R) en Zwanenburgbaan (18C),
+// opstijgen vanaf de Kaagbaan (24) en Aalsmeerbaan (18L). Geen baan wordt dus in twee richtingen tegelijk gebruikt.
+const SIM_ARR = ['18R', '18C'], SIM_DEP = ['24', '18L'];
+// Een baan is bezet zolang er een toestel op landt of vanaf vertrekt; dan wacht het volgende.
+const runwayBusy = (code) => [...planes.values()].some((o) => !o.live && o.e && o.e.rw === ENDS[code]?.rw && (o.kind === 'arr' ? o.s > -5000 && o.s < o.e.len : o.s < 2500));
+function seedSim() { simPlane('arr', '18R', 0.25); simPlane('arr', '18C', 0.6); simPlane('arr', '18R', 0.85); simPlane('dep', '24', 0.3); simPlane('dep', '18L', 0.05); }
 function updateSim(o, dt) {
   const e = o.e;
   if (o.kind === 'arr') { if (o.s < 0) { o.v = 72; o.altm = -o.s * Math.tan(3 * rad); o.vs = -700; o.ground = false; } else { o.v = Math.max(12, o.v - 2.6 * dt); o.altm = 0; o.vs = 0; o.ground = true; if (o.s > Math.min(2300, e.len - 200)) o.alpha -= dt * 0.5; } }
@@ -724,7 +729,7 @@ let tLast = performance.now(), tNow = 0, lastKey = '', lastChange = 0, hqDone = 
 const screenPlanes = [];
 function frame(now) {
   const dt = Math.min(0.1, (now - tLast) / 1000); tLast = now; tNow = now / 1000;
-  if (mode === 'sim') { simT += dt; if (simT > simNext) { const k = Math.random(); if (k < 0.5) simPlane('arr', Math.random() < 0.6 ? '18R' : '06'); else simPlane('dep', Math.random() < 0.55 ? '24' : '36L'); simNext = simT + 22 + Math.random() * 30; } }
+  if (mode === 'sim') { simT += dt; if (simT > simNext) { const k = Math.random(); const kind = k < 0.5 ? 'arr' : 'dep', code = (kind === 'arr' ? SIM_ARR : SIM_DEP)[Math.random() < 0.6 ? 0 : 1]; if (!ENDS[code] || runwayBusy(code)) simNext = simT + 4; else { simPlane(kind, code); simNext = simT + 22 + Math.random() * 30; } } }
   for (const o of planes.values()) {
     if (o.live) updateLive(o, dt, now); else updateSim(o, dt);
     if (!o.ground && o.altm > 5) { const t = o.trail, l = t[t.length - 1]; if (!l || Math.hypot(l.x - o.x, l.y - o.y) > 150) { t.push({ x: o.x, y: o.y, z: o.altm }); if (t.length > 80) t.shift(); } }
