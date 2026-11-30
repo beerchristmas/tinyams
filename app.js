@@ -740,6 +740,7 @@ function frame(now) {
   const alt = sunAlt(Date.now(), 52.31, 4.76), tgt = lightMode === 'day' ? 0 : lightMode === 'night' ? 1 : clamp((4 - alt) / 10, 0, 1);
   const nn = lerp(night, tgt, 1 - Math.exp(-dt * 3)); if (Math.abs(nn - night) > 0.0005) night = nn;
 
+  if (snd.n) { if (selected && planes.has(selected.id)) sndUpdate(selected); else sndStop(); }
   if (tvMode) tvTick(now);
   if (camT.rot != null) { cam.rot = lerp(cam.rot, camT.rot, 1 - Math.exp(-dt * 5)); if (Math.abs(cam.rot - camT.rot) < 0.0005) { cam.rot = camT.rot; camT.rot = null; } }
   if (tvMode) cam.rot += dt * 0.015;
@@ -1019,10 +1020,68 @@ function drawCardPlane() {
 }
 function select(o) {
   selected = o; $('card').hidden = !o; $('side').style.display = o ? 'none' : '';
-  if (!o) { follow = false; return; }
+  if (!o) { follow = false; sndStop(); return; }
+  sndSync();
   if (o.live) { wantAircraft(o.hex); if (routes.get(o.call) === undefined) { const i = routeQ.indexOf(o.call); if (i > 0) { routeQ.splice(i, 1); routeQ.unshift(o.call); } } }
   fillCard(true);
 }
+// ───────────────────────── geluid ─────────────────────────
+// Het motorgeluid van het aangeklikte toestel, zelf gemaakt met Web Audio (geen geluidsbestanden): een laag
+// gerommel, een ruisend gebrul en een fluitende turbine. Het zwelt rustig aan en dooft weer uit; het wordt luider
+// als het toestel gas geeft voor de start en zachter als het hoger en verder weg is, of als je uitzoomt.
+const snd = { ctx: null, n: null, on: localStorage.getItem('tsSound') !== '0' };
+function noiseBuffer(ctx, brown) {
+  const len = ctx.sampleRate * 3, b = ctx.createBuffer(1, len, ctx.sampleRate), d = b.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w; }
+  return b;
+}
+function sndStart() {
+  if (!snd.ctx) snd.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const ctx = snd.ctx; ctx.resume();
+  if (snd.n) return;
+  const t = ctx.currentTime, loop = (buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(t, Math.random() * 2); return s; };
+  const master = ctx.createGain(); master.gain.value = 0;
+  const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 4;
+  master.connect(comp).connect(ctx.destination);
+  const rumble = loop(noiseBuffer(ctx, true)), lp = ctx.createBiquadFilter(), gR = ctx.createGain();
+  lp.type = 'lowpass'; lp.frequency.value = 300; rumble.connect(lp).connect(gR).connect(master);
+  const roar = loop(noiseBuffer(ctx, false)), bp = ctx.createBiquadFilter(), gN = ctx.createGain();
+  bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.7; gN.gain.value = 0.25; roar.connect(bp).connect(gN).connect(master);
+  const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), wf = ctx.createBiquadFilter(), gW = ctx.createGain();
+  o1.type = o2.type = 'sawtooth'; o1.frequency.value = 900; o2.frequency.value = 905; wf.type = 'bandpass'; wf.Q.value = 9; gW.gain.value = 0.02;
+  o1.connect(wf); o2.connect(wf); wf.connect(gW).connect(master); o1.start(t); o2.start(t);
+  // een langzame, onregelmatige golving, zoals wind en afstand dat doen
+  const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 0.23; lg.gain.value = 0.08; lfo.connect(lg).connect(gR.gain); lfo.start(t);
+  snd.n = { master, lp, bp, gR, gN, wf, gW, o1, o2, srcs: [rumble, roar, o1, o2, lfo] };
+}
+function sndStop() {
+  const n = snd.n; if (!n) return; snd.n = null;
+  const t = snd.ctx.currentTime; n.master.gain.cancelScheduledValues(t); n.master.gain.setTargetAtTime(0, t, 0.6);
+  setTimeout(() => n.srcs.forEach((s) => { try { s.stop(); } catch (e) {} }), 4000);
+}
+function sndUpdate(o) {
+  const n = snd.n; if (!n) return;
+  const kt = o.live ? o.gs || 0 : (o.v || 0) * 1.944, alt = o.altm || 0, vs = o.vs || 0;
+  // hoeveel gas: stationair aan de gate, taxiën, startrol, klimmen of naderen
+  let thrust = 0.12;
+  if (o.ground) thrust = kt < 4 ? 0.12 : kt < 35 ? 0.25 : Math.min(1, 0.55 + kt / 300);
+  else thrust = vs > 300 ? 1 : vs < -300 ? 0.35 : 0.6;
+  const far = 1 / (1 + alt / 500), zoomF = clamp(0.3 + cam.zoom * 0.45, 0.25, 1);
+  const level = Math.min(0.32, 0.32 * (0.25 + 0.75 * thrust) * far * zoomF);
+  const t = snd.ctx.currentTime, set = (p, v, tau) => p.setTargetAtTime(v, t, tau);
+  set(n.master.gain, level, 0.9);                                // traag: geen plotselinge sprongen, ook niet bij het begin
+  set(n.lp.frequency, (180 + 650 * thrust) * (0.45 + 0.55 * far), 0.8); // verder weg = doffer
+  set(n.bp.frequency, 500 + 900 * thrust * far, 0.8);
+  set(n.gN.gain, 0.1 + 0.35 * thrust * far, 0.8);
+  const spool = 700 + 2300 * thrust; set(n.o1.frequency, spool, 1.5); set(n.o2.frequency, spool * 1.006, 1.5);
+  set(n.wf.frequency, spool, 1.5); set(n.gW.gain, (0.008 + 0.03 * thrust) * far * far, 0.8);
+}
+function sndSync() {
+  $('cSnd').classList.toggle('on', snd.on); $('cSnd').textContent = snd.on ? '🔊 Geluid' : '🔈 Geluid';
+  if (snd.on && selected && !selected.vehicle) sndStart(); else sndStop();
+}
+$('cSnd').onclick = () => { snd.on = !snd.on; localStorage.setItem('tsSound', snd.on ? '1' : '0'); sndSync(); };
 $('cX').onclick = () => { select(null); if (tvMode) { $('tv').checked = false; tvMode = false; } };
 $('cF').onclick = () => { follow = !follow; if (follow) camT.zoom = Math.max(cam.zoom, 0.9); fillCard(false); };
 $('tv').onchange = e => { tvMode = e.target.checked; tvNext = 0; if (!tvMode) follow = false; };
