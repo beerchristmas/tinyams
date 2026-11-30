@@ -104,9 +104,26 @@
   .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);max-width:calc(100vw - 32px);background:rgba(28,33,48,.94);color:#fff;font-size:12.5px;padding:8px 14px;border-radius:99px;opacity:0;transition:.25s;pointer-events:none;z-index:20;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .toast.on{opacity:1;transform:translate(-50%,0)}
   .hint{bottom:auto;top:auto;display:none}
-  @media (max-width:900px){.board{display:none}}
+  .board .grip,.side .hd .mini{display:none}
+  /* Telefoon en tablet: het bord wordt een paneel onderaan dat je omhoog trekt, het menu klapt in tot de zoekbalk. */
+  @media (max-width:900px){
+    .board{top:auto;bottom:0;left:0;right:0;width:auto;max-height:62vh;max-height:62dvh;border-radius:14px 14px 0 0;transform:translateY(calc(100% - 50px - env(safe-area-inset-bottom)));transition:transform .25s ease;padding-bottom:env(safe-area-inset-bottom);z-index:5}
+    .board.open{transform:none}
+    .board:not(.open) .btabs,.board:not(.open) .bcols{visibility:hidden}
+    .board .bhd{cursor:pointer;padding-top:15px;position:relative;-webkit-tap-highlight-color:transparent}
+    .board .grip{display:block;position:absolute;left:50%;top:6px;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:#d3d7df}
+    .board .bfoot{display:none}
+    .toast{bottom:66px}
+  }
   .hint{position:fixed;right:12px;bottom:10px;font-size:11px;color:rgba(255,255,255,.75);text-align:right;pointer-events:none;text-shadow:0 1px 2px rgba(0,0,0,.4)}
-  @media (max-width:600px){.side,.card{width:calc(100vw - 24px)}.hint{display:none}}
+  @media (max-width:600px){
+    .side,.card{width:calc(100vw - 24px)}.hint{display:none}
+    .card{max-height:calc(100vh - 88px);max-height:calc(100dvh - 88px)}
+    .side .hd .mini{display:inline-block;transition:transform .2s}
+    .srch kbd{display:none}
+    .side.min .hd .mini{transform:rotate(180deg)}
+    .side.min .intro,.side.min #home>.row{display:none}
+  }
 </style>
 </head>
 <body>
@@ -115,7 +132,7 @@
 <div class="side" id="side">
   <div class="box">
     <div id="home">
-      <div class="hd"><b>Tiny Schiphol</b><span id="live" class="pill" data-t="loading">laden…</span></div>
+      <div class="hd"><b>Tiny Schiphol</b><span id="live" class="pill" data-t="loading">laden…</span><button class="mini" id="sideMin" aria-expanded="true" title="Menu" data-t-title="menu">⌃</button></div>
       <p class="intro" data-t="intro">Een klein, levend model van Schiphol. Vliegtuigen, routes, weer en dag/nacht zijn live. Klik op een toestel.</p>
       <div class="srch"><input id="q" type="search" placeholder="Zoek vlucht, callsign of registratie" data-t-ph="searchPh" autocomplete="off" spellcheck="false" enterkeyhint="search"><kbd>/</kbd></div>
       <div class="qres" id="qRes"></div>
@@ -177,7 +194,7 @@
 <div class="hint" data-t="hint">slepen = schuiven · scrollen = zoomen · rechts-slepen of shift = draaien &amp; kantelen</div>
 
 <aside class="board box" id="board">
-  <div class="bhd"><b>Schiphol live</b><a class="atc" href="https://www.liveatc.net/search/?icao=EHAM" target="_blank" rel="noopener" title="Luister live naar de luchtverkeersleiding van Schiphol op LiveATC (opent in een nieuw tabblad)" data-t-title="atcTitle"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9V8a5 5 0 0 1 10 0v1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor"/><rect x="11" y="9" width="3" height="5" rx="1" fill="currentColor"/></svg>ATC</a><span class="pill live">live</span></div>
+  <div class="bhd" id="bHead"><span class="grip"></span><b>Schiphol live</b><a class="atc" href="https://www.liveatc.net/search/?icao=EHAM" target="_blank" rel="noopener" title="Luister live naar de luchtverkeersleiding van Schiphol op LiveATC (opent in een nieuw tabblad)" data-t-title="atcTitle"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9V8a5 5 0 0 1 10 0v1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor"/><rect x="11" y="9" width="3" height="5" rx="1" fill="currentColor"/></svg>ATC</a><span class="pill live">live</span></div>
   <div class="btabs" id="bTabs"><button data-tab="arr" class="on" data-t="arrivals">Aankomsten</button><button data-tab="dep" data-t="departures">Vertrekken</button></div>
   <div class="bcols"><span></span><span data-t="colFlight">Vlucht</span><span id="bCity">Van</span><span data-t="colStatus">Status</span></div>
   <div class="blist" id="bList"></div>

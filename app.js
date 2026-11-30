@@ -975,6 +975,7 @@ const STR = {
     bLandsOn: 'Landt op {0}', bApproach: 'In nadering', bEnRoute: 'Onderweg', bLanded: 'Geland', bTaxiIn: 'Taxiet naar gate', bAtGate: 'Aan gate', bTakeoff: 'Start {0}', bTakeoffNow: 'Start', bTaxiOut: 'Taxiet naar baan', bAirborne: 'Opgestegen {0}', bDeparted: 'Vertrokken', unknown: 'onbekend',
     noArr: 'Nu geen naderende vluchten in beeld.', noDep: 'Nu geen vertrekkende vluchten in beeld.', from: 'van {0}', to: 'naar {0}', tower: 'Verkeerstoren',
     searchPh: 'Zoek vlucht, callsign of registratie', notInView: '{0} is nu niet in beeld', share: 'Delen', linkCopied: 'Link gekopieerd', viewLink: 'Link naar deze weergave',
+    menu: 'Menu in- of uitklappen',
     wxNA: 'niet beschikbaar', wx0: 'helder', wx1: 'licht bewolkt', wx3: 'bewolkt', wx45: 'mist', wx51: 'motregen', wx61: 'regen', wx71: 'sneeuw', wx80: 'buien', wx95: 'onweer',
   },
   en: {
@@ -998,6 +999,7 @@ const STR = {
     bLandsOn: 'Landing on {0}', bApproach: 'On approach', bEnRoute: 'En route', bLanded: 'Landed', bTaxiIn: 'Taxiing to gate', bAtGate: 'At gate', bTakeoff: 'Taking off {0}', bTakeoffNow: 'Taking off', bTaxiOut: 'Taxiing to runway', bAirborne: 'Departed {0}', bDeparted: 'Departed', unknown: 'unknown',
     noArr: 'No arriving flights in view right now.', noDep: 'No departing flights in view right now.', from: 'from {0}', to: 'to {0}', tower: 'Control tower',
     searchPh: 'Search flight, callsign or registration', notInView: '{0} is not in view right now', share: 'Share', linkCopied: 'Link copied', viewLink: 'Link to this view',
+    menu: 'Collapse or expand the menu',
     wxNA: 'unavailable', wx0: 'clear', wx1: 'partly cloudy', wx3: 'overcast', wx45: 'fog', wx51: 'drizzle', wx61: 'rain', wx71: 'snow', wx80: 'showers', wx95: 'thunderstorm',
   },
 };
@@ -1168,7 +1170,7 @@ function renderBoard() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 $('bTabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; bTab = b.dataset.tab; [...$('bTabs').children].forEach((x) => x.classList.toggle('on', x === b)); $('bList').scrollTop = 0; renderBoard(); };
-$('bList').onclick = (e) => { const el = e.target.closest('.brow'); if (!el) return; const o = planes.get(el.dataset.id); if (o) focusPlane(o, o.ground ? 1.6 : 0.7); };
+$('bList').onclick = (e) => { const el = e.target.closest('.brow'); if (!el) return; const o = planes.get(el.dataset.id); if (!o) return; focusPlane(o, o.ground ? 1.6 : 0.7); $('board').classList.remove('open'); };
 
 // ───────────────────────── zoeken, links en sneltoetsen ─────────────────────────
 // Een vlucht vinden op vluchtnummer (KL1234), callsign (KLM1234) of registratie (PH-BXA), net als op het bord.
@@ -1272,6 +1274,12 @@ addEventListener('keydown', (e) => {
   else if (k === 't') { $('tv').checked = !$('tv').checked; $('tv').dispatchEvent(new Event('change')); }
   else if (k === 'l') { $('lbl').checked = !$('lbl').checked; $('lbl').dispatchEvent(new Event('change')); }
 });
+
+// Op een smal scherm is het bord een paneel onderaan: tik op de kop om het open of dicht te doen.
+const narrow = (px) => matchMedia(`(max-width:${px}px)`).matches;
+$('bHead').onclick = (e) => { if (e.target.closest('a') || !narrow(900)) return; $('board').classList.toggle('open'); };
+$('sideMin').onclick = () => { const min = $('side').classList.toggle('min'); $('sideMin').setAttribute('aria-expanded', String(!min)); };
+if (narrow(600)) { $('side').classList.add('min'); $('sideMin').setAttribute('aria-expanded', 'false'); }
 
 function tvTick(now) {
   if (now < tvNext && selected && planes.has(selected.id)) return;
