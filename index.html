@@ -93,6 +93,16 @@
   .board .st.go{color:#16803c}.board .st.now{color:#c2410c}.board .st.gone{color:var(--mute)}
   .board .bempty{padding:14px 13px;color:var(--mute);font-size:12px}
   .board .bfoot{padding:7px 13px;font-size:10.5px;color:#9097a5;border-top:1px solid var(--line)}
+  .srch{position:relative;margin:0 13px 9px}
+  .srch input{width:100%;border:1px solid var(--line);background:#f5f6f8;border-radius:8px;padding:6px 26px 6px 9px;font:inherit;font-size:12.5px;color:var(--ink);outline:none;-webkit-appearance:none}
+  .srch input:focus{border-color:var(--accent);background:#fff}
+  .srch kbd{position:absolute;right:7px;top:50%;transform:translateY(-50%);font:10.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mute);border:1px solid #d9dce2;border-radius:4px;padding:0 4px;pointer-events:none}
+  .srch input:focus+kbd,.srch input:not(:placeholder-shown)+kbd{display:none}
+  .qres{max-height:40vh;overflow:auto}.qres:empty{display:none}
+  .qres .fl.hi{background:#eef6fb}
+  .qmiss{padding:7px 13px 9px;border-top:1px solid var(--line);color:var(--mute)}
+  .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);max-width:calc(100vw - 32px);background:rgba(28,33,48,.94);color:#fff;font-size:12.5px;padding:8px 14px;border-radius:99px;opacity:0;transition:.25s;pointer-events:none;z-index:20;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .toast.on{opacity:1;transform:translate(-50%,0)}
   .hint{bottom:auto;top:auto;display:none}
   @media (max-width:900px){.board{display:none}}
   .hint{position:fixed;right:12px;bottom:10px;font-size:11px;color:rgba(255,255,255,.75);text-align:right;pointer-events:none;text-shadow:0 1px 2px rgba(0,0,0,.4)}
@@ -107,6 +117,8 @@
     <div id="home">
       <div class="hd"><b>Tiny Schiphol</b><span id="live" class="pill" data-t="loading">laden…</span></div>
       <p class="intro" data-t="intro">Een klein, levend model van Schiphol. Vliegtuigen, routes, weer en dag/nacht zijn live. Klik op een toestel.</p>
+      <div class="srch"><input id="q" type="search" placeholder="Zoek vlucht, callsign of registratie" data-t-ph="searchPh" autocomplete="off" spellcheck="false" enterkeyhint="search"><kbd>/</kbd></div>
+      <div class="qres" id="qRes"></div>
       <div class="row nav" data-open="flights"><span data-t="flights">Vluchten</span><span class="v" id="nFl">–</span></div>
       <div class="row nav" data-open="rwys"><span data-t="runways">Banen</span><span class="v" id="rwyUse">–</span></div>
       <div class="row nav" data-open="opts"><span data-t="display">Weergave</span><span class="v"></span></div>
@@ -131,6 +143,7 @@
       <label class="row tog"><span data-t="showLabels">Callsigns tonen</span><input type="checkbox" id="lbl" checked></label>
       <label class="row tog"><span data-t="showTrails">Vliegroutes (sporen)</span><input type="checkbox" id="trl" checked></label>
       <div class="row"><span data-t="rotate">Draaien</span><div class="seg"><button id="rl" title="Linksom" data-t-title="rotL">⟲</button><button id="rr" title="Rechtsom" data-t-title="rotR">⟳</button><button id="rh" title="Beginpositie" data-t-title="home">⌂</button></div></div>
+      <div class="row nav" id="viewLink"><span data-t="viewLink">Link naar deze weergave</span><span class="v"></span></div>
       <div class="row"><span data-t="language">Taal</span><div class="seg" id="lang"><button data-v="nl">NL</button><button data-v="en">EN</button></div></div>
     </div>
     <div class="sub" id="attr">
@@ -157,7 +170,7 @@
   <h4 data-t="aircraft">Toestel</h4>
   <dl><dt data-t="model">Model</dt><dd id="cMd"></dd><dt data-t="reg">Registratie</dt><dd id="cRg"></dd><dt data-t="age">Leeftijd</dt><dd id="cAge"></dd><dt data-t="owner">Eigenaar</dt><dd id="cOw"></dd></dl>
   <div class="photo" id="cPh" hidden><img id="cImg" alt=""><small id="cPc"></small></div>
-  <div class="act"><button id="cF">Volgen</button><a id="cLink" target="_blank" rel="noopener">adsb.fi ↗</a></div>
+  <div class="act"><button id="cF">Volgen</button><button id="cShare" data-t="share">Delen</button><a id="cLink" target="_blank" rel="noopener">adsb.fi ↗</a></div>
   <div class="meta"><span id="cSeen"></span><span>ADS-B</span></div>
 </div>
 
@@ -170,6 +183,8 @@
   <div class="blist" id="bList"></div>
   <div class="bfoot" data-t="boardFoot">Live uit ADS-B; tijden zijn geschat uit afstand en snelheid.</div>
 </aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="data.js"></script>
 <script src="app.js"></script>

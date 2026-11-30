@@ -964,7 +964,7 @@ const STR = {
     listenAtc: 'Luister naar Schiphol ATC', close: 'Sluiten',
     flight: 'Vlucht', airline: 'Maatschappij', altitude: 'Hoogte', speed: 'Snelheid', vs: 'Klim/daal', squawk: 'Squawk', aircraft: 'Toestel', model: 'Model', reg: 'Registratie', age: 'Leeftijd', owner: 'Eigenaar',
     follow: 'Volgen', following: 'Volgt',
-    hint: 'slepen = schuiven · scrollen = zoomen · rechts-slepen of shift = draaien & kantelen',
+    hint: 'slepen = schuiven · scrollen = zoomen · rechts-slepen of shift = draaien & kantelen · / = zoeken',
     atcTitle: 'Luister live naar de luchtverkeersleiding van Schiphol op LiveATC (opent in een nieuw tabblad)',
     arrivals: 'Aankomsten', departures: 'Vertrekken', colFlight: 'Vlucht', colFrom: 'Van', colTo: 'Naar', colStatus: 'Status',
     boardFoot: 'Live uit ADS-B; tijden zijn geschat uit afstand en snelheid.',
@@ -974,6 +974,7 @@ const STR = {
     ground: 'grond', years: '≈{0} jaar ({1})', routeUnknown: 'route onbekend', photo: 'Foto: {0}', parkedDot: 'Geparkeerd · ', lastHeard: 'laatst gehoord {0} geleden', secs: '{0} s', mins: '{0} min', hours: '{0} uur',
     bLandsOn: 'Landt op {0}', bApproach: 'In nadering', bEnRoute: 'Onderweg', bLanded: 'Geland', bTaxiIn: 'Taxiet naar gate', bAtGate: 'Aan gate', bTakeoff: 'Start {0}', bTakeoffNow: 'Start', bTaxiOut: 'Taxiet naar baan', bAirborne: 'Opgestegen {0}', bDeparted: 'Vertrokken', unknown: 'onbekend',
     noArr: 'Nu geen naderende vluchten in beeld.', noDep: 'Nu geen vertrekkende vluchten in beeld.', from: 'van {0}', to: 'naar {0}', tower: 'Verkeerstoren',
+    searchPh: 'Zoek vlucht, callsign of registratie', notInView: '{0} is nu niet in beeld', share: 'Delen', linkCopied: 'Link gekopieerd', viewLink: 'Link naar deze weergave',
     wxNA: 'niet beschikbaar', wx0: 'helder', wx1: 'licht bewolkt', wx3: 'bewolkt', wx45: 'mist', wx51: 'motregen', wx61: 'regen', wx71: 'sneeuw', wx80: 'buien', wx95: 'onweer',
   },
   en: {
@@ -986,7 +987,7 @@ const STR = {
     listenAtc: 'Listen to Schiphol ATC', close: 'Close',
     flight: 'Flight', airline: 'Airline', altitude: 'Altitude', speed: 'Speed', vs: 'Climb/descent', squawk: 'Squawk', aircraft: 'Aircraft', model: 'Model', reg: 'Registration', age: 'Age', owner: 'Owner',
     follow: 'Follow', following: 'Following',
-    hint: 'drag = pan · scroll = zoom · right-drag or shift = rotate & tilt',
+    hint: 'drag = pan · scroll = zoom · right-drag or shift = rotate & tilt · / = search',
     atcTitle: 'Listen live to Schiphol air traffic control on LiveATC (opens in a new tab)',
     arrivals: 'Arrivals', departures: 'Departures', colFlight: 'Flight', colFrom: 'From', colTo: 'To', colStatus: 'Status',
     boardFoot: 'Live from ADS-B; times are estimated from distance and speed.',
@@ -996,6 +997,7 @@ const STR = {
     ground: 'ground', years: '≈{0} years ({1})', routeUnknown: 'route unknown', photo: 'Photo: {0}', parkedDot: 'Parked · ', lastHeard: 'last heard {0} ago', secs: '{0} s', mins: '{0} min', hours: '{0} h',
     bLandsOn: 'Landing on {0}', bApproach: 'On approach', bEnRoute: 'En route', bLanded: 'Landed', bTaxiIn: 'Taxiing to gate', bAtGate: 'At gate', bTakeoff: 'Taking off {0}', bTakeoffNow: 'Taking off', bTaxiOut: 'Taxiing to runway', bAirborne: 'Departed {0}', bDeparted: 'Departed', unknown: 'unknown',
     noArr: 'No arriving flights in view right now.', noDep: 'No departing flights in view right now.', from: 'from {0}', to: 'to {0}', tower: 'Control tower',
+    searchPh: 'Search flight, callsign or registration', notInView: '{0} is not in view right now', share: 'Share', linkCopied: 'Link copied', viewLink: 'Link to this view',
     wxNA: 'unavailable', wx0: 'clear', wx1: 'partly cloudy', wx3: 'overcast', wx45: 'fog', wx51: 'drizzle', wx61: 'rain', wx71: 'snow', wx80: 'showers', wx95: 'thunderstorm',
   },
 };
@@ -1027,7 +1029,7 @@ function status(o) {
 function flightCat(o) { const r = routeOf(o); if (o.vehicle) return 'vehicle'; if (o.ground) return 'gnd'; if (o.rwyKind === 'arr' && o.rwy) return 'arr'; if (o.rwyKind === 'dep' && o.rwy) return 'dep'; if (r && r.destination && r.destination.icao_code === 'EHAM') return 'arr'; if (r && r.origin && r.origin.icao_code === 'EHAM') return 'dep'; return o.vs < -200 ? 'arr' : 'dep'; }
 let flTab = 'arr';
 function drawUI() {
-  renderBoard();
+  renderBoard(); checkPending(); if (document.activeElement === $('q')) renderSearch();
   const now = performance.now(), arr = [...planes.values()];
   $('clock').textContent = new Date().toLocaleTimeString(LOC(), { timeZone: 'Europe/Amsterdam', hour: '2-digit', minute: '2-digit' });
   const lv = $('live'); if (mode === 'live') { lv.textContent = t('live'); lv.className = 'pill live'; lv.title = t('source', liveSrc); } else if (mode === 'sim') { lv.textContent = t('sim'); lv.className = 'pill'; lv.title = t('noLive'); }
@@ -1085,6 +1087,7 @@ function drawCardPlane() {
 }
 function select(o) {
   selected = o; $('card').hidden = !o; $('side').style.display = o ? 'none' : '';
+  if (!tvMode) setHash(o);
   if (!o) { follow = false; return; }
   if (o.live) { wantAircraft(o.hex); if (routes.get(o.call) === undefined) { const i = routeQ.indexOf(o.call); if (i > 0) { routeQ.splice(i, 1); routeQ.unshift(o.call); } } }
   fillCard(true);
@@ -1097,7 +1100,7 @@ $('trl').onchange = e => showTrails = e.target.checked;
 for (const el of document.querySelectorAll('[data-open]')) el.onclick = () => { $('home').style.display = 'none'; $(el.dataset.open).classList.add('open'); drawUI(); };
 for (const el of document.querySelectorAll('[data-close]')) el.onclick = () => { el.parentElement.classList.remove('open'); $('home').style.display = ''; };
 $('flTabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; flTab = b.dataset.tab; [...$('flTabs').children].forEach(x => x.classList.toggle('on', x === b)); renderFlights(); };
-$('flList').onclick = e => { const el = e.target.closest('.fl'); if (!el) return; const o = planes.get(el.dataset.id); if (!o) return; select(o); follow = true; camT.zoom = Math.max(cam.zoom, o.ground ? 1.4 : 0.7); };
+$('flList').onclick = e => { const el = e.target.closest('.fl'); if (!el) return; const o = planes.get(el.dataset.id); if (o) focusPlane(o); };
 $('rwList').onclick = e => { const el = e.target.closest('.rw'); if (!el) return; const r = RUNWAYS[+el.dataset.i]; follow = false; camTrig(); const [rx, ry] = view((r.A.x + r.B.x) / 2, (r.A.y + r.B.y) / 2); camT.x = rx; camT.y = ry; camT.zoom = Math.min(W, H) * 0.85 / r.len; };
 const seg = (id, fn) => $(id).onclick = e => { const b = e.target.closest('button'); if (!b) return; [...$(id).children].forEach(c => c.classList.toggle('on', c === b)); fn(b.dataset.v); };
 seg('light', v => lightMode = v);
@@ -1107,6 +1110,7 @@ function applyLang() {
   for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
   for (const el of document.querySelectorAll('[data-t-title]')) el.title = t(el.dataset.tTitle);
   for (const el of document.querySelectorAll('[data-t-html]')) el.innerHTML = t(el.dataset.tHtml);
+  for (const el of document.querySelectorAll('[data-t-ph]')) el.placeholder = t(el.dataset.tPh);
   for (const b of $('lang').children) b.classList.toggle('on', b.dataset.v === lang);
   showWx(); dirty = true; drawUI.t = 0;
   if (selected) fillCard(true);
@@ -1164,7 +1168,110 @@ function renderBoard() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 $('bTabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; bTab = b.dataset.tab; [...$('bTabs').children].forEach((x) => x.classList.toggle('on', x === b)); $('bList').scrollTop = 0; renderBoard(); };
-$('bList').onclick = (e) => { const el = e.target.closest('.brow'); if (!el) return; const o = planes.get(el.dataset.id); if (!o) return; select(o); follow = true; camT.zoom = Math.max(cam.zoom, o.ground ? 1.6 : 0.7); };
+$('bList').onclick = (e) => { const el = e.target.closest('.brow'); if (!el) return; const o = planes.get(el.dataset.id); if (o) focusPlane(o, o.ground ? 1.6 : 0.7); };
+
+// ───────────────────────── zoeken, links en sneltoetsen ─────────────────────────
+// Een vlucht vinden op vluchtnummer (KL1234), callsign (KLM1234) of registratie (PH-BXA), net als op het bord.
+const IATA_ICAO = { KL: 'KLM', WA: 'KLC', HV: 'TRA', TO: 'TVF', U2: 'EZY', EC: 'EJU', DS: 'EZS', BA: 'BAW', LH: 'DLH', AF: 'AFR', DL: 'DAL', UA: 'UAL', AA: 'AAL', AC: 'ACA', EK: 'UAE', QR: 'QTR', EY: 'ETD', SK: 'SAS', AY: 'FIN', DY: 'NAX', D8: 'NSZ', LX: 'SWR', OS: 'AUA', SN: 'BEL', IB: 'IBE', VY: 'VLG', TP: 'TAP', TK: 'THY', PC: 'PGT', A3: 'AEE', LO: 'LOT', EI: 'EIN', FI: 'ICE', CX: 'CPA', SQ: 'SIA', KE: 'KAL', CI: 'CAL', MU: 'CES', CA: 'CCA', CZ: 'CSN', KQ: 'KQA', MK: 'MAU', SV: 'SVA', LY: 'ELY', MS: 'MSR', AT: 'RAM', OU: 'CTN', RO: 'ROT', BT: 'BTI', OR: 'TFL', XQ: 'SXS', EW: 'EWG', LG: 'LGL', XC: 'CXI', CD: 'CND', LS: 'EXS', TB: 'JAF', AM: 'AMX', TG: 'THA', GA: 'GIA', BR: 'EVA', MH: 'MAS', ET: 'ETH', WS: 'WJA', PY: 'SLM', UX: 'AEA', AZ: 'ITY', JU: 'ASL', KC: 'KZR', HY: 'UZB', AI: 'AIC', OZ: 'AAR', HU: 'CHH', MF: 'CXA', DE: 'CFG', TS: 'TSC', MP: 'MPH' };
+const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+// "KL0605" en "KL605" zijn dezelfde vlucht; "KL605" is ook "KLM605".
+function flightForms(n) {
+  const out = new Set([n]), m = n.match(/^([A-Z]{3}|[A-Z0-9]{2})(0*)(\d{1,4}[A-Z]?)$/);
+  if (m) { out.add(m[1] + m[3]); if (IATA_ICAO[m[1]]) out.add(IATA_ICAO[m[1]] + m[3]); }
+  return out;
+}
+function planeKeys(o) {
+  const r = routeOf(o), info = o.live ? acInfo.get(o.hex) : null, keys = new Set();
+  for (const k of [o.call, r && r.callsign_iata, r && r.callsign_icao, o.reg, info && info.registration, o.hex]) if (k) for (const f of flightForms(norm(k))) keys.add(f);
+  return keys;
+}
+function findPlanes(q, exactOnly) {
+  const forms = flightForms(norm(q)); if (norm(q).length < 2) return [];
+  const out = [];
+  for (const o of planes.values()) {
+    if ((o.alpha ?? 1) < 0.3) continue;
+    let score = 0;
+    for (const k of planeKeys(o)) for (const f of forms) { if (k === f) score = 3; else if (!exactOnly && k.startsWith(f)) score = Math.max(score, 2); else if (!exactOnly && f.length >= 3 && k.includes(f)) score = Math.max(score, 1); }
+    if (score) out.push([score, o]);
+  }
+  return out.sort((a, b) => b[0] - a[0] || (a[1].vehicle ? 1 : 0) - (b[1].vehicle ? 1 : 0) || a[1].call.localeCompare(b[1].call)).map((x) => x[1]);
+}
+function focusPlane(o, zoom) { select(o); follow = true; camT.zoom = Math.max(cam.zoom, zoom || (o.ground ? 1.4 : 0.7)); }
+let qHi = 0;
+function renderSearch() {
+  const q = $('q').value, res = $('qRes');
+  if (norm(q).length < 2) { res.innerHTML = ''; return; }
+  const hits = findPlanes(q).slice(0, 6); qHi = Math.min(qHi, Math.max(0, hits.length - 1));
+  res.innerHTML = hits.length ? hits.map((o, i) => {
+    const r = routeOf(o), l = livOf(o.call), cs = r && r.callsign_iata ? r.callsign_iata : o.call;
+    const rt = r ? `${(r.origin && (r.origin.municipality || r.origin.iata_code)) || '?'} → ${(r.destination && (r.destination.municipality || r.destination.iata_code)) || '?'}` : (l.name || '');
+    return `<div class="fl${i === qHi ? ' hi' : ''}" data-id="${esc(o.id)}"><div class="sw" style="background:${l.tail}"></div><b>${esc(cs)}</b><span class="a">${esc(o.ground ? status(o) : nf(o.ft) + ' ft')}</span><span class="r">${esc([rt, o.type, o.reg].filter(Boolean).join(' · '))}</span></div>`;
+  }).join('') : `<div class="qmiss">${esc(t('notInView', q.trim().toUpperCase()))}</div>`;
+}
+$('q').addEventListener('input', () => { qHi = 0; renderSearch(); });
+$('q').addEventListener('keydown', (e) => {
+  const items = [...$('qRes').querySelectorAll('.fl')];
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items.length) { qHi = (qHi + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; renderSearch(); } }
+  else if (e.key === 'Enter') { const el = items[qHi]; if (el) pickResult(el); }
+  else if (e.key === 'Escape') { e.stopPropagation(); $('q').value = ''; renderSearch(); $('q').blur(); }
+});
+$('qRes').onclick = (e) => { const el = e.target.closest('.fl'); if (el) pickResult(el); };
+function pickResult(el) { const o = planes.get(el.dataset.id); if (!o) return; $('q').value = ''; renderSearch(); $('q').blur(); focusPlane(o); }
+
+// De link van de pagina volgt het gekozen toestel: tiny-schiphol/#KLM1234. Wie die link opent, krijgt het toestel
+// zodra het in de live data zit (of een melding als het er na een halve minuut nog niet is).
+const shareId = (o) => norm(o.call) || o.hex || o.id;
+function setHash(o) { const h = o ? '#' + encodeURIComponent(shareId(o)) : ''; if ((location.hash || '') !== h) history.replaceState(null, '', location.pathname + location.search + h); }
+let pending = null;
+function wantFromHash() { const h = decodeURIComponent(location.hash.slice(1)).trim(); pending = h ? { q: h, until: performance.now() + 30000 } : null; checkPending(); }
+function checkPending() {
+  if (!pending || mode === 'init') return;
+  const hit = findPlanes(pending.q, true)[0];
+  if (hit) { pending = null; focusPlane(hit); }
+  else if (performance.now() > pending.until) { toast(t('notInView', pending.q.toUpperCase())); pending = null; }
+}
+addEventListener('hashchange', wantFromHash);
+// ?view=lat,lon,zoom,draaiing  ?sky=day|night  ?clouds=off|ring  ?tv=1  ?lang=en
+function applyParams() {
+  const q = new URLSearchParams(location.search), v = (q.get('view') || '').split(',').map(Number);
+  if (v.length >= 3 && v.slice(0, 3).every(Number.isFinite)) {
+    if (Number.isFinite(v[3])) cam.rot = v[3] * rad; camTrig();
+    const p = P(v[0], v[1]), [rx, ry] = view(p.x, p.y); cam.x = rx; cam.y = ry; cam.zoom = clamp(v[2], 0.025, 8); touched = true;
+  }
+  const pickSeg = (id, val) => { const b = $(id).querySelector(`[data-v="${val}"]`); if (b) b.click(); };
+  if (['day', 'night'].includes(q.get('sky'))) pickSeg('light', q.get('sky'));
+  if (['off', 'ring'].includes(q.get('clouds'))) pickSeg('cloudMode', q.get('clouds'));
+  if (q.get('tv') === '1') { $('tv').checked = true; tvMode = true; }
+  wantFromHash();
+}
+function viewLink(withPlane) {
+  const c = unS(W / 2, H / 2), [la, lo] = toLL(c.x, c.y), q = new URLSearchParams(location.search);
+  q.set('view', [la.toFixed(5), lo.toFixed(5), cam.zoom.toFixed(3), Math.round(cam.rot / rad)].join(','));
+  return location.origin + location.pathname + '?' + q.toString().replace(/%2C/g, ',') + (withPlane && selected ? '#' + encodeURIComponent(shareId(selected)) : '');
+}
+async function share(url, title) {
+  try { if (navigator.share && matchMedia('(pointer:coarse)').matches) { await navigator.share({ title, url }); return; } } catch (e) { return; /* geannuleerd */ }
+  try { await navigator.clipboard.writeText(url); toast(t('linkCopied')); return; } catch (e) { /* geen klembord-API (http) */ }
+  const ta = document.createElement('textarea'); ta.value = url; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* niet ondersteund */ }
+  ta.remove(); toast(ok ? t('linkCopied') : url);
+}
+$('cShare').onclick = () => share(location.origin + location.pathname + location.search + '#' + encodeURIComponent(shareId(selected)), 'Tiny Schiphol · ' + selected.call);
+$('viewLink').onclick = () => share(viewLink(false), 'Tiny Schiphol');
+function toast(msg) { const el = $('toast'); el.textContent = msg; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 3200); }
+
+// Sneltoetsen: / zoeken, Esc sluiten, f volgen, h beginpositie, t tv-modus, l labels.
+addEventListener('keydown', (e) => {
+  if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key;
+  if (k === 'Escape') { select(null); return; }
+  if (k === '/') { e.preventDefault(); if (selected) select(null); for (const el of document.querySelectorAll('.sub.open')) el.classList.remove('open'); $('home').style.display = ''; $('q').focus(); }
+  else if (k === 'f' && selected) $('cF').click();
+  else if (k === 'h') $('rh').click();
+  else if (k === 't') { $('tv').checked = !$('tv').checked; $('tv').dispatchEvent(new Event('change')); }
+  else if (k === 'l') { $('lbl').checked = !$('lbl').checked; $('lbl').dispatchEvent(new Event('change')); }
+});
 
 function tvTick(now) {
   if (now < tvNext && selected && planes.has(selected.id)) return;
@@ -1198,7 +1305,6 @@ cv.addEventListener('wheel', e => {
   cam.zoom = nz;
 }, { passive: false });
 function pickPlane(x, y) { let best = null, bd = 20; for (const o of screenPlanes) { const d = Math.hypot(o.sx - x, o.sy - y); if (d < bd) { bd = d; best = o; } } return best; }
-addEventListener('keydown', e => { if (e.key === 'Escape') select(null); });
 
 function homeTarget() {
   const save = { ...cam }; cam.rot = HOME.rot; camTrig();
@@ -1209,6 +1315,6 @@ function homeTarget() {
 }
 let touched = false; cv.addEventListener('pointerdown', () => touched = true); cv.addEventListener('wheel', () => touched = true);
 addEventListener('resize', () => { resize(); if (!touched) Object.assign(cam, homeTarget()); });
-resize(); camTrig(); buildClouds(); Object.assign(cam, homeTarget());
+resize(); camTrig(); buildClouds(); Object.assign(cam, homeTarget()); applyParams();
 loadWx(); poll(); routeWorker();
 requestAnimationFrame(frame);
