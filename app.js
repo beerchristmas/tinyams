@@ -975,7 +975,8 @@ const STR = {
     bLandsOn: 'Landt op {0}', bApproach: 'In nadering', bEnRoute: 'Onderweg', bLanded: 'Geland', bTaxiIn: 'Taxiet naar gate', bAtGate: 'Aan gate', bTakeoff: 'Start {0}', bTakeoffNow: 'Start', bTaxiOut: 'Taxiet naar baan', bAirborne: 'Opgestegen {0}', bDeparted: 'Vertrokken', unknown: 'onbekend',
     noArr: 'Nu geen naderende vluchten in beeld.', noDep: 'Nu geen vertrekkende vluchten in beeld.', from: 'van {0}', to: 'naar {0}', tower: 'Verkeerstoren',
     searchPh: 'Zoek vlucht, callsign of registratie', notInView: '{0} is nu niet in beeld', share: 'Delen', linkCopied: 'Link gekopieerd', viewLink: 'Link naar deze weergave',
-    menu: 'Menu in- of uitklappen',
+    menu: 'Menu in- of uitklappen', collection: 'Collectie', collIntro: 'Elke maatschappij en elk toesteltype dat je live op de kaart ziet, komt hier. Bewaard in deze browser.', airlinesTab: 'Maatschappijen', typesTab: 'Toestellen',
+    collReset: 'Collectie wissen', collSure: 'Zeker? Tik nog eens', collNew: 'Nieuw in je collectie: {0} ({1}/{2})', collEmpty: 'Nog niets gezien. Kijk rond op de kaart.', firstSeen: 'voor het eerst gezien {0}', notSeen: 'nog niet gezien',
     wxNA: 'niet beschikbaar', wx0: 'helder', wx1: 'licht bewolkt', wx3: 'bewolkt', wx45: 'mist', wx51: 'motregen', wx61: 'regen', wx71: 'sneeuw', wx80: 'buien', wx95: 'onweer',
   },
   en: {
@@ -999,7 +1000,8 @@ const STR = {
     bLandsOn: 'Landing on {0}', bApproach: 'On approach', bEnRoute: 'En route', bLanded: 'Landed', bTaxiIn: 'Taxiing to gate', bAtGate: 'At gate', bTakeoff: 'Taking off {0}', bTakeoffNow: 'Taking off', bTaxiOut: 'Taxiing to runway', bAirborne: 'Departed {0}', bDeparted: 'Departed', unknown: 'unknown',
     noArr: 'No arriving flights in view right now.', noDep: 'No departing flights in view right now.', from: 'from {0}', to: 'to {0}', tower: 'Control tower',
     searchPh: 'Search flight, callsign or registration', notInView: '{0} is not in view right now', share: 'Share', linkCopied: 'Link copied', viewLink: 'Link to this view',
-    menu: 'Collapse or expand the menu',
+    menu: 'Collapse or expand the menu', collection: 'Collection', collIntro: 'Every airline and aircraft type you see live on the map is collected here. Saved in this browser.', airlinesTab: 'Airlines', typesTab: 'Aircraft',
+    collReset: 'Clear collection', collSure: 'Sure? Tap again', collNew: 'New in your collection: {0} ({1}/{2})', collEmpty: 'Nothing seen yet. Look around the map.', firstSeen: 'first seen {0}', notSeen: 'not seen yet',
     wxNA: 'unavailable', wx0: 'clear', wx1: 'partly cloudy', wx3: 'overcast', wx45: 'fog', wx51: 'drizzle', wx61: 'rain', wx71: 'snow', wx80: 'showers', wx95: 'thunderstorm',
   },
 };
@@ -1031,7 +1033,7 @@ function status(o) {
 function flightCat(o) { const r = routeOf(o); if (o.vehicle) return 'vehicle'; if (o.ground) return 'gnd'; if (o.rwyKind === 'arr' && o.rwy) return 'arr'; if (o.rwyKind === 'dep' && o.rwy) return 'dep'; if (r && r.destination && r.destination.icao_code === 'EHAM') return 'arr'; if (r && r.origin && r.origin.icao_code === 'EHAM') return 'dep'; return o.vs < -200 ? 'arr' : 'dep'; }
 let flTab = 'arr';
 function drawUI() {
-  renderBoard(); checkPending(); if (document.activeElement === $('q')) renderSearch();
+  renderBoard(); checkPending(); collect(); if (document.activeElement === $('q')) renderSearch();
   const now = performance.now(), arr = [...planes.values()];
   $('clock').textContent = new Date().toLocaleTimeString(LOC(), { timeZone: 'Europe/Amsterdam', hour: '2-digit', minute: '2-digit' });
   const lv = $('live'); if (mode === 'live') { lv.textContent = t('live'); lv.className = 'pill live'; lv.title = t('source', liveSrc); } else if (mode === 'sim') { lv.textContent = t('sim'); lv.className = 'pill'; lv.title = t('noLive'); }
@@ -1079,14 +1081,73 @@ function fillCard(full) {
   $('cSeen').textContent = o.live ? (o.ground && o.gs < 2 ? t('parkedDot') : '') + t('lastHeard', agoTxt) : t('sim');
   if (full) drawCardPlane();
 }
-const cardView = { x: 0, y: 0, zoom: 1, rot: 0, tilt: 0.78, W: 268, H: 120, dpr: 2 };
-function drawCardPlane() {
-  const o = selected; if (!o) return; const cvs = $('cPlane'), c = cvs.getContext('2d');
-  cvs.width = 268 * 2; cvs.height = 120 * 2; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cvs.width, cvs.height);
-  const sh = shapeFor(o.type); cardView.zoom = Math.min(170 / sh.Sp, 150 / sh.L, 105 / (Math.max(sh.L, sh.Sp) * 0.62)); camTrig(cardView);
-  const [, ry] = view(0, 0, (sh.F.r || 1) * 1.6 + (sh.finH || 0) * 0.3, cardView); cardView.y = ry;
-  if (!drawSpritePlane(c, o, 0, 0, 0, -0.85, 1, livOf(o.call), cardView, 1)) drawAircraft(c, o, 0, 0, 0, -0.85, 1, livOf(o.call), cardView, 1, tNow);
+function drawCardPlane() { if (selected) drawThumb($('cPlane'), selected, livOf(selected.call), 268, 120); }
+// Een toestel als plaatje (kaart van het toestel, de collectie): schuin van voren, passend in w × h css-pixels.
+function drawThumb(cvs, o, liv, w, h, alpha = 1) {
+  const c = cvs.getContext('2d'); cvs.width = w * 2; cvs.height = h * 2; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cvs.width, cvs.height);
+  const v = { x: 0, y: 0, zoom: 1, rot: 0, tilt: 0.78, W: w, H: h, dpr: 2 }, sh = shapeFor(o.type);
+  v.zoom = Math.min(170 / sh.Sp, 150 / sh.L, 105 / (Math.max(sh.L, sh.Sp) * 0.62)) * Math.min(w / 268, h / 120) * (w < 150 ? 1.3 : 1); camTrig(v);
+  const [, ry] = view(0, 0, (sh.F.r || 1) * 1.6 + (sh.finH || 0) * 0.3, v); v.y = ry;
+  if (!drawSpritePlane(c, o, 0, 0, 0, -0.85, 1, liv, v, alpha)) drawAircraft(c, o, 0, 0, 0, -0.85, 1, liv, v, alpha, tNow);
 }
+
+// ───────────────────────── collectie ─────────────────────────
+// Elke maatschappij (in haar kleuren) en elk toesteltype dat je live op de kaart ziet, bewaard in deze browser.
+const COLL_KEY = 'tams-collection-v1';
+const COLL = (() => { try { const j = JSON.parse(localStorage.getItem(COLL_KEY)); if (j && j.al && j.ty) return j; } catch (e) { /* leeg of kapot */ } return { al: {}, ty: {}, hex: [] }; })();
+COLL.hex = Array.isArray(COLL.hex) ? COLL.hex : [];
+const collHex = new Set(COLL.hex);
+let collSaveT = 0, collTab = 'al', collNew = new Set();
+// Eén verzamelobject per kleurstelling: maatschappijen met dezelfde naam (Norwegian, DHL…) tellen als één.
+const ALNAMES = [...new Set(Object.values(LIV).map((l) => l[0]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+const alIcao = (name) => Object.keys(LIV).find((k) => LIV[k][0] === name);
+function collTotal() { const extra = Object.keys(COLL.al).filter((n) => !ALNAMES.includes(n)).length; return ALNAMES.length + extra; }
+function collect() {
+  if (mode !== 'live' || document.hidden) return;
+  const now = Date.now(); let changed = false;
+  for (const o of screenPlanes) {
+    if (!o.live || o.vehicle || (o.alpha ?? 1) < 0.5 || o.sx < 0 || o.sy < 0 || o.sx > W || o.sy > H || collHex.has(o.hex)) continue;
+    const pre = (o.call || '').slice(0, 3), r = routeOf(o);
+    const name = /^[A-Z]{3}\d/.test(o.call || '') ? (LIV[pre] ? LIV[pre][0] : (r && r.airline && r.airline.name) || '') : '';
+    collHex.add(o.hex); COLL.hex.push(o.hex); if (COLL.hex.length > 4000) collHex.delete(COLL.hex.shift());
+    if (name) {
+      const e = COLL.al[name];
+      if (e) { e.n++; e.last = now; } else { COLL.al[name] = { n: 1, first: now, last: now, type: o.type, icao: pre }; collNew.add(name); toast(t('collNew', name, Object.keys(COLL.al).length, collTotal())); }
+    }
+    if (o.type) { const e = COLL.ty[o.type]; if (e) { e.n++; e.last = now; } else COLL.ty[o.type] = { n: 1, first: now, last: now, name: prettyModel(o, acInfo.get(o.hex)), icao: pre }; }
+    changed = true;
+  }
+  if (changed) { $('nColl').textContent = `${Object.keys(COLL.al).length}/${collTotal()}`; if ($('coll').classList.contains('open')) renderCollection(); }
+  if (changed && now - collSaveT > 5000) saveColl();
+}
+function saveColl() { collSaveT = Date.now(); try { localStorage.setItem(COLL_KEY, JSON.stringify(COLL)); } catch (e) { /* vol of geen opslag */ } }
+addEventListener('pagehide', saveColl);
+const dmy = (ms) => new Date(ms).toLocaleDateString(LOC(), { day: 'numeric', month: 'short', year: 'numeric' });
+function renderCollection() {
+  const list = $('collList');
+  for (const b of $('collTabs').children) b.classList.toggle('on', b.dataset.tab === collTab);
+  if (collTab === 'ty') {
+    const rows = Object.entries(COLL.ty).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]));
+    list.innerHTML = rows.length ? rows.map(([k, e]) => `<div class="rw" title="${esc(t('firstSeen', dmy(e.first)))}"><b>${esc(e.name || k)}</b><span class="use">${e.n}×</span><span>${esc(k)} · ${esc(t('firstSeen', dmy(e.first)))}</span></div>`).join('')
+      : `<div class="qmiss">${esc(t('collEmpty'))}</div>`;
+    return;
+  }
+  const names = [...Object.keys(COLL.al).filter((n) => !ALNAMES.includes(n)).sort(), ...ALNAMES];
+  const got = names.filter((n) => COLL.al[n]).sort((a, b) => COLL.al[b].first - COLL.al[a].first), rest = names.filter((n) => !COLL.al[n]);
+  list.innerHTML = `<div class="cgrid">${[...got, ...rest].map((n) => { const e = COLL.al[n]; return `<div class="ct${e ? '' : ' no'}${collNew.has(n) ? ' new' : ''}" title="${esc(e ? t('firstSeen', dmy(e.first)) : t('notSeen'))}"><canvas data-n="${esc(n)}"></canvas><b>${esc(n)}</b><span>${e ? (e.n > 1 ? e.n + '× · ' : '') + esc(e.type || '') : '?'}</span></div>`; }).join('')}</div>`;
+  const grey = { body: '#e9ecf0', tail: '#c4cad3', eng: '#c4cad3', roof: null };
+  for (const cv of list.querySelectorAll('canvas')) {
+    const n = cv.dataset.n, e = COLL.al[n], icao = (e && e.icao) || alIcao(n) || '';
+    drawThumb(cv, { type: (e && e.type) || 'A320' }, e ? livOf(icao) : grey, 76, 40, e ? 1 : 0.5);
+  }
+}
+$('collTabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; collTab = b.dataset.tab; renderCollection(); };
+$('collReset').onclick = () => {
+  const b = $('collReset');
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = t('collSure'); setTimeout(() => { delete b.dataset.sure; b.textContent = t('collReset'); }, 3500); return; }
+  COLL.al = {}; COLL.ty = {}; COLL.hex = []; collHex.clear(); collNew.clear(); saveColl(); delete b.dataset.sure; b.textContent = t('collReset');
+  $('nColl').textContent = `0/${collTotal()}`; renderCollection();
+};
 function select(o) {
   selected = o; $('card').hidden = !o; $('side').style.display = o ? 'none' : '';
   if (!tvMode) setHash(o);
@@ -1099,8 +1160,8 @@ $('cF').onclick = () => { follow = !follow; if (follow) camT.zoom = Math.max(cam
 $('tv').onchange = e => { tvMode = e.target.checked; tvNext = 0; if (!tvMode) follow = false; };
 $('lbl').onchange = e => showLabels = e.target.checked;
 $('trl').onchange = e => showTrails = e.target.checked;
-for (const el of document.querySelectorAll('[data-open]')) el.onclick = () => { $('home').style.display = 'none'; $(el.dataset.open).classList.add('open'); drawUI(); };
-for (const el of document.querySelectorAll('[data-close]')) el.onclick = () => { el.parentElement.classList.remove('open'); $('home').style.display = ''; };
+for (const el of document.querySelectorAll('[data-open]')) el.onclick = () => { $('home').style.display = 'none'; $(el.dataset.open).classList.add('open'); drawUI(); if (el.dataset.open === 'coll') renderCollection(); };
+for (const el of document.querySelectorAll('[data-close]')) el.onclick = () => { if (el.parentElement.id === 'coll') collNew.clear(); el.parentElement.classList.remove('open'); $('home').style.display = ''; };
 $('flTabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; flTab = b.dataset.tab; [...$('flTabs').children].forEach(x => x.classList.toggle('on', x === b)); renderFlights(); };
 $('flList').onclick = e => { const el = e.target.closest('.fl'); if (!el) return; const o = planes.get(el.dataset.id); if (o) focusPlane(o); };
 $('rwList').onclick = e => { const el = e.target.closest('.rw'); if (!el) return; const r = RUNWAYS[+el.dataset.i]; follow = false; camTrig(); const [rx, ry] = view((r.A.x + r.B.x) / 2, (r.A.y + r.B.y) / 2); camT.x = rx; camT.y = ry; camT.zoom = Math.min(W, H) * 0.85 / r.len; };
@@ -1119,6 +1180,7 @@ function applyLang() {
 }
 seg('lang', v => { lang = v; try { localStorage.setItem('tams-lang', v); } catch (e) { /* geen opslag */ } applyLang(); });
 applyLang();
+$('nColl').textContent = `${Object.keys(COLL.al).length}/${collTotal()}`;
 seg('cloudMode', v => { cloudMode = v; buildClouds(); });
 $('rl').onclick = () => camT.rot = (camT.rot ?? cam.rot) - Math.PI / 4;
 $('rr').onclick = () => camT.rot = (camT.rot ?? cam.rot) + Math.PI / 4;

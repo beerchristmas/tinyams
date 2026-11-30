@@ -79,7 +79,7 @@
   .board .btabs{display:flex;gap:4px;padding:0 13px 8px}
   .board .btabs button{flex:1;border:0;border-radius:7px;padding:6px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;background:#eef0f4;color:#444}
   .board .btabs button.on{background:var(--ink);color:#fff}
-  .board .bcols,.board .brow{display:grid;grid-template-columns:4px 74px 1fr auto;gap:0 8px;align-items:center}
+  .board .bcols,.board .brow{display:grid;grid-template-columns:4px 70px minmax(58px,1fr) auto;gap:0 8px;align-items:center}
   .board .bcols{padding:4px 13px;font-size:10.5px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--line)}
   .board .blist{overflow:auto}
   .board .brow{padding:6px 13px;border-bottom:1px solid var(--line);cursor:pointer}
@@ -87,12 +87,20 @@
   .board .brow i{align-self:stretch;border-radius:2px}
   .board .brow b{font-size:12.5px;font-variant-numeric:tabular-nums;display:block}
   .board .brow small{font-size:10.5px;color:var(--mute);display:block}
-  .board .brow .city{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .board .brow .st{text-align:right;font-size:11.5px;white-space:nowrap}
+  .board .brow .city{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .board .brow .st{text-align:right;font-size:11.5px;max-width:140px}
   .board .brow .st em{font-style:normal;display:block;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums}
   .board .st.go{color:#16803c}.board .st.now{color:#c2410c}.board .st.gone{color:var(--mute)}
   .board .bempty{padding:14px 13px;color:var(--mute);font-size:12px}
   .board .bfoot{padding:7px 13px;font-size:10.5px;color:#9097a5;border-top:1px solid var(--line)}
+  .cgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:2px 13px 10px}
+  .ct{border-radius:8px;background:#f5f6f8;padding:3px 4px 6px;text-align:center;line-height:1.25;min-width:0}
+  .ct canvas{display:block;width:100%;height:40px}
+  .ct b{display:block;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ct span{display:block;color:var(--mute);font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ct.no b{font-weight:500;color:#a3a9b4}.ct.no span{color:#b8bdc6}
+  .ct.new{box-shadow:inset 0 0 0 1.5px var(--accent)}
+  .linkbtn{border:0;background:none;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
   .srch{position:relative;margin:0 13px 9px}
   .srch input{width:100%;border:1px solid var(--line);background:#f5f6f8;border-radius:8px;padding:6px 26px 6px 9px;font:inherit;font-size:12.5px;color:var(--ink);outline:none;-webkit-appearance:none}
   .srch input:focus{border-color:var(--accent);background:#fff}
@@ -138,6 +146,7 @@
       <div class="qres" id="qRes"></div>
       <div class="row nav" data-open="flights"><span data-t="flights">Vluchten</span><span class="v" id="nFl">–</span></div>
       <div class="row nav" data-open="rwys"><span data-t="runways">Banen</span><span class="v" id="rwyUse">–</span></div>
+      <div class="row nav" data-open="coll"><span data-t="collection">Collectie</span><span class="v" id="nColl">–</span></div>
       <div class="row nav" data-open="opts"><span data-t="display">Weergave</span><span class="v"></span></div>
       <div class="row nav" data-open="attr"><span data-t="sources">Bronnen</span><span class="v"></span></div>
       <div class="row"><span data-t="weather">Weer</span><span class="v" id="wx">laden…</span></div>
@@ -151,6 +160,13 @@
     <div class="sub" id="rwys">
       <div class="back" data-close data-t="runwaysTitle">Start- en landingsbanen</div>
       <div id="rwList"></div>
+    </div>
+    <div class="sub" id="coll">
+      <div class="back" data-close data-t="collection">Collectie</div>
+      <p class="intro" data-t="collIntro">Elke maatschappij en elk toesteltype dat je live op de kaart ziet, komt hier. Bewaard in deze browser.</p>
+      <div class="tabs" id="collTabs"><button data-tab="al" class="on" data-t="airlinesTab">Maatschappijen</button><button data-tab="ty" data-t="typesTab">Toestellen</button></div>
+      <div class="list" id="collList"></div>
+      <div class="foot"><button id="collReset" class="linkbtn" data-t="collReset">Collectie wissen</button></div>
     </div>
     <div class="sub" id="opts">
       <div class="back" data-close data-t="display">Weergave</div>
