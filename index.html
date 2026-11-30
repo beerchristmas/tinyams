@@ -172,7 +172,7 @@
 
 <script>
   // Live data op de website: het adres van de Cloudflare Worker (worker/). Lokaal levert server.py de data.
-  window.TINY_API = location.hostname.endsWith('github.io') ? '' : '';
+  window.TINY_API = location.hostname.endsWith('github.io') ? 'https://tinyams-api.tinyschiphol.workers.dev/' : '';
 </script>
 <script src="data.js"></script>
 <script src="app.js"></script>
