@@ -117,6 +117,47 @@ def lookup(url, ttl):
     return body
 
 
+def airport(icao):
+    """Vliegveld uit hexdb.io, in de vorm die adsbdb gebruikt."""
+    key = "airport:" + icao
+    if key not in _lookup:
+        try:
+            a = get_json(f"https://hexdb.io/api/v1/airport/icao/{icao}") or {}
+        except Exception:
+            a = {}
+        name = a.get("airport") or icao
+        city = re.split(r"\s+(?:International\s+)?Air(?:port|field)\b", name)[0].strip() or name  # "Amsterdam Airport Schiphol" -> "Amsterdam"
+        _lookup[key] = (time.time(), {"icao_code": icao, "iata_code": a.get("iata") or icao, "name": name, "municipality": city,
+                                      "latitude": a.get("latitude"), "longitude": a.get("longitude")})
+    return _lookup[key][1]
+
+
+def route(cs):
+    """Route bij een callsign. Eerst adsbdb; zit Schiphol daar niet in (een verouderde route) of is er niets,
+    dan hexdb.io, en die nemen we alleen over als Schiphol erin zit."""
+    key = "route:" + cs
+    hit = _lookup.get(key)
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return hit[1]
+    fr = None
+    try:
+        resp = (get_json(f"https://api.adsbdb.com/v0/callsign/{cs}") or {}).get("response")
+        fr = resp.get("flightroute") if isinstance(resp, dict) else None
+    except Exception as e:
+        print("adsbdb faalde:", cs, e, flush=True)
+    is_ams = lambda a: bool(a) and a.get("icao_code") == "EHAM"
+    if not fr or not (is_ams(fr.get("origin")) or is_ams(fr.get("destination"))):
+        try:
+            legs = ((get_json(f"https://hexdb.io/api/v1/route/icao/{cs}") or {}).get("route") or "").split("-")
+            if len(legs) >= 2 and "EHAM" in legs:
+                fr = {**(fr or {"callsign": cs}), "origin": airport(legs[0]), "destination": airport(legs[-1]), "source": "hexdb"}
+        except Exception as e:
+            print("hexdb faalde:", cs, e, flush=True)
+    body = json.dumps({"flightroute": fr} if fr else None).encode()
+    _lookup[key] = (time.time(), body)
+    return body
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def send_json(self, body):
         self.send_response(200)
@@ -133,7 +174,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(fetch_planes())
         if u.path == "/api/route":
             cs = re.sub(r"[^A-Z0-9]", "", q.get("cs", [""])[0].upper())[:8]
-            return self.send_json(lookup(f"https://api.adsbdb.com/v0/callsign/{cs}", 6 * 3600) if cs else b"null")
+            return self.send_json(route(cs) if cs else b"null")
         if u.path == "/api/aircraft":
             hx = re.sub(r"[^a-f0-9]", "", q.get("hex", [""])[0].lower())[:6]
             return self.send_json(lookup(f"https://api.adsbdb.com/v0/aircraft/{hx}", 24 * 3600) if hx else b"null")

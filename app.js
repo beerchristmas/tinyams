@@ -923,9 +923,11 @@ function prettyModel(o, info) {
   d = d.replace(/\bA-(\d)/g, 'A$1').replace(/\bERJ-/g, 'E').trim();
   return d.split(' ').map(w => /^[A-Z]{4,}$/.test(w) ? w[0] + w.slice(1).toLowerCase() : w).join(' ');
 }
+// Een baan met naam en nummer: "Polderbaan (18R)".
+const rwLabel = (c) => (ENDS[c]?.rw?.name ? `${ENDS[c].rw.name} (${c})` : c);
 function status(o) {
-  if (o.ground) { if (o.gs > 40 && o.rwy) return (o.rwyKind === 'dep' ? 'Start ' : 'Landing ') + o.rwy; return o.gs > 2 ? 'Taxiën' : 'Geparkeerd'; }
-  if (o.rwy) return (o.rwyKind === 'arr' ? 'Nadering ' : 'Vertrek ') + o.rwy;
+  if (o.ground) { if (o.gs > 40 && o.rwy) return (o.rwyKind === 'dep' ? 'Start ' : 'Landing ') + rwLabel(o.rwy); return o.gs > 2 ? 'Taxiën' : 'Geparkeerd'; }
+  if (o.rwy) return (o.rwyKind === 'arr' ? 'Nadering ' : 'Vertrek ') + rwLabel(o.rwy);
   if (o.vs > 300) return 'Klimt'; if (o.vs < -300) return 'Daalt'; return 'Kruist';
 }
 function flightCat(o) { const r = routeOf(o); if (o.vehicle) return 'vehicle'; if (o.ground) return 'gnd'; if (o.rwyKind === 'arr' && o.rwy) return 'arr'; if (o.rwyKind === 'dep' && o.rwy) return 'dep'; if (r && r.destination && r.destination.icao_code === 'EHAM') return 'arr'; if (r && r.origin && r.origin.icao_code === 'EHAM') return 'dep'; return o.vs < -200 ? 'arr' : 'dep'; }
@@ -1031,18 +1033,18 @@ function boardRows(kind) {
       if (!o.ground) {
         const eta = Math.hypot(o.x - AP.x, o.y - AP.y) / Math.max(65, o.gs * 0.5144);
         time = hhmm(now + eta * 1000); sort = eta;
-        if (o.rwy && o.rwyKind === 'arr') { st = `Landt op ${o.rwy}`; cls = 'now'; } else st = o.ft < 10000 ? 'In nadering' : 'Onderweg';
+        if (o.rwy && o.rwyKind === 'arr') { st = `Landt op ${rwLabel(o.rwy)}`; cls = 'now'; } else st = o.ft < 10000 ? 'In nadering' : 'Onderweg';
       } else if (o.gs > 40) { st = 'Geland'; cls = 'now'; sort = 1e6; }
       else if (o.gs > 2) { st = 'Taxiet naar gate'; cls = 'go'; sort = 1e6 + 1; }
       else { st = 'Aan gate'; cls = 'go'; sort = 2e6; }
     } else {
-      if (o.ground && o.gs > 40) { st = o.rwy ? `Start ${o.rwy}` : 'Start'; cls = 'now'; sort = 0; }
+      if (o.ground && o.gs > 40) { st = o.rwy ? `Start ${rwLabel(o.rwy)}` : 'Start'; cls = 'now'; sort = 0; }
       else if (o.ground && o.gs > 2) { st = 'Taxiet naar baan'; cls = 'now'; sort = 1; }
       else if (o.ground) { st = 'Aan gate'; cls = 'go'; sort = 2; }
-      else { st = o.rwy ? `Opgestegen ${o.rwy}` : 'Vertrokken'; cls = 'gone'; time = Math.round(o.ft / 100) * 100 >= 1000 ? `${Math.round(o.ft).toLocaleString('nl-NL')} ft` : ''; sort = 3 + o.ft / 1e5; }
+      else { st = o.rwy ? `Opgestegen ${rwLabel(o.rwy)}` : 'Vertrokken'; cls = 'gone'; time = Math.round(o.ft / 100) * 100 >= 1000 ? `${Math.round(o.ft).toLocaleString('nl-NL')} ft` : ''; sort = 3 + o.ft / 1e5; }
     }
     const place = kind === 'arr' ? r?.origin : r?.destination;
-    rows.push({ o, sort, st, cls, time, flight: r?.callsign_iata || o.call, type: o.type || '', city: place ? (place.municipality || place.name || place.iata_code) : (r === null ? 'onbekend' : '…'), tail: livOf(o.call).tail });
+    rows.push({ o, sort, st, cls, time, flight: r?.callsign_iata || o.call, type: o.type || '', city: place ? (place.municipality || place.name || place.iata_code) : (o.live && routes.get(o.call) === null ? 'onbekend' : '…'), tail: livOf(o.call).tail });
   }
   return rows.sort((a, b) => a.sort - b.sort);
 }
