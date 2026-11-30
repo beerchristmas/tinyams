@@ -443,6 +443,24 @@ const LIV = {
   JAF: ['TUI fly Belgium', '#f6f7f9', '#71c5e8', '#71c5e8', null], TUI: ['TUI', '#f6f7f9', '#71c5e8', '#71c5e8', null], CXI: ['Corendon', '#f6f7f9', '#d71920', '#d71920', null], CND: ['Corendon Dutch', '#f6f7f9', '#d71920', '#d71920', null],
   EXS: ['Jet2', '#f6f7f9', '#d71920', '#d71920', null], SXS: ['SunExpress', '#f6f7f9', '#f6a800', '#f6a800', null], EWG: ['Eurowings', '#f6f7f9', '#a3195b', '#a3195b', null], LGL: ['Luxair', '#f6f7f9', '#4fb1e3', '#4fb1e3', null],
   SYP: ['', '#f6f7f9', '#58606c', '#b8bec6', null], NJE: ['NetJets', '#f6f7f9', '#2a2a2a', '#d0d4da', null],
+  // Meer maatschappijen die op Schiphol komen (kleuren benaderd: romp, staart, motoren).
+  TFL: ['TUI fly', '#f6f7f9', '#71c5e8', '#71c5e8', null], TOM: ['TUI Airways', '#f6f7f9', '#71c5e8', '#71c5e8', null], CFG: ['Condor', '#f6f7f9', '#f9b000', '#f9b000', null],
+  AMX: ['Aeroméxico', '#f6f7f9', '#0b2343', '#0b2343', null], TSC: ['Air Transat', '#f6f7f9', '#0d3e7a', '#0d3e7a', null], WJA: ['WestJet', '#f6f7f9', '#00aaa5', '#00aaa5', null],
+  SLM: ['Surinam Airways', '#f6f7f9', '#1c8c3c', '#1c8c3c', null], AEA: ['Air Europa', '#f6f7f9', '#003f87', '#003f87', null], IBS: ['Iberia Express', '#f6f7f9', '#d7192d', '#f4b400', null],
+  ITY: ['ITA Airways', '#f6f7f9', '#0d1e5b', '#0d1e5b', null], VOE: ['Volotea', '#f6f7f9', '#3b3b3b', '#3b3b3b', null], KMM: ['KM Malta Airlines', '#f6f7f9', '#d71920', '#d71920', null],
+  DLA: ['Air Dolomiti', '#f6f7f9', '#0a1d3d', '#0a1d3d', null], ASL: ['Air Serbia', '#f6f7f9', '#0d2d6c', '#0d2d6c', null], NOZ: ['Norwegian', '#f6f7f9', '#d81939', '#d81939', null],
+  EFW: ['BA Euroflyer', '#f6f7f9', '#c8102e', '#0b2a6b', null], EAI: ['Aer Lingus Regional', '#f6f7f9', '#00826a', '#00826a', null], TAR: ['Tunisair', '#f6f7f9', '#e30613', '#e30613', null],
+  MAC: ['Air Arabia Maroc', '#f6f7f9', '#e31e24', '#e31e24', null], ETH: ['Ethiopian', '#f6f7f9', '#0f8a3c', '#0f8a3c', null], GFA: ['Gulf Air', '#f6f7f9', '#8b1e3f', '#c9a227', null],
+  OMA: ['Oman Air', '#f6f7f9', '#9a7d4b', '#9a7d4b', null], RJA: ['Royal Jordanian', '#f6f7f9', '#1a1a1a', '#1a1a1a', null], MEA: ['Middle East Airlines', '#f6f7f9', '#00843d', '#00843d', null],
+  KZR: ['Air Astana', '#f6f7f9', '#a07c3b', '#a07c3b', null], UZB: ['Uzbekistan Airways', '#f6f7f9', '#0f4c8a', '#0f4c8a', null], AHY: ['Azerbaijan Airlines', '#f6f7f9', '#0099cc', '#0099cc', null],
+  AIC: ['Air India', '#f6f7f9', '#c8102e', '#7a1f5c', null], THA: ['Thai Airways', '#f6f7f9', '#5b2a86', '#5b2a86', null], MAS: ['Malaysia Airlines', '#f6f7f9', '#0d2c6c', '#0d2c6c', null],
+  GIA: ['Garuda Indonesia', '#f6f7f9', '#0c6c8c', '#0c6c8c', null], EVA: ['EVA Air', '#f6f7f9', '#00704a', '#00704a', null], AAR: ['Asiana', '#f6f7f9', '#7d6b5d', '#7d6b5d', null],
+  CSN: ['China Southern', '#f6f7f9', '#5aa0d8', '#5aa0d8', null], CSG: ['Shandong Airlines', '#f6f7f9', '#c8102e', '#1b3e8f', null], CHH: ['Hainan Airlines', '#f6f7f9', '#c8102e', '#c8102e', null],
+  CXA: ['Xiamen Air', '#f6f7f9', '#0b5aa6', '#0b5aa6', null], DHK: ['DHL', '#ffcc00', '#ffcc00', '#ffcc00', null], BCS: ['DHL', '#ffcc00', '#ffcc00', '#ffcc00', null],
+  GEC: ['Lufthansa Cargo', '#f6f7f9', '#0a1d3d', '#0a1d3d', null], CKS: ['Kalitta Air', '#f6f7f9', '#b21f2d', '#b21f2d', null], ABR: ['ASL Airlines', '#f6f7f9', '#00508f', '#00508f', null],
+  TAY: ['ASL Airlines', '#f6f7f9', '#00508f', '#00508f', null], ICV: ['Cargolux Italia', '#f6f7f9', '#1b3e8f', '#d0d4da', null], NCA: ['Nippon Cargo', '#f6f7f9', '#004aa5', '#004aa5', null],
+  CAO: ['Air China Cargo', '#f6f7f9', '#c8102e', '#d0d4da', null], CKK: ['China Cargo', '#f6f7f9', '#c8102e', '#1b3e8f', null], SQC: ['Singapore Cargo', '#f6f7f9', '#f0a500', '#123c78', null],
+  AZQ: ['Silk Way West', '#f6f7f9', '#1d4e9e', '#1d4e9e', null],
 };
 const livOf = cs => { const l = LIV[(cs || '').slice(0, 3)]; return l ? { name: l[0], short: (l[0].split(' ')[0] || '').toUpperCase(), body: l[1], tail: l[2], eng: l[3], roof: l[4] } : { name: '', short: '', body: '#f2f4f6', tail: '#8a93a6', eng: '#b9bfc7', roof: null }; };
 
