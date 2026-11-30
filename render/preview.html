@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Tiny Schiphol – aircraft preview</title>
+<style>html,body{margin:0;background:#20242c}canvas{display:block}</style></head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// A sheet of the aircraft sprites in airline colours on an apron, to look at them (render/preview.mjs takes a picture).
+const ROWS = [
+  ['n', [['#00a1de', '#00a1de', '#6fbfe0', 'KLM 737'], ['#00d26a', '#00d26a', null, 'Transavia 737'], ['#ff6600', '#ff6600', null, 'easyJet A320'], ['#0a1d3d', '#0a1d3d', null, 'Lufthansa A320']]],
+  ['w', [['#00a1de', '#00a1de', '#6fbfe0', 'KLM 777'], ['#d71921', '#d0d4da', null, 'Emirates 777'], ['#c01933', '#1b2f5b', null, 'Delta A330'], ['#00655b', '#00655b', null, 'Cathay A350']]],
+  ['q', [['#e34234', '#0b4d8c', null, 'Martinair 747'], ['#d71921', '#d0d4da', null, 'Emirates A380']]],
+  ['r', [['#d51e29', '#d0d4da', null, 'Regionaal (CRJ)']]], ['t', [['#00a1de', '#00a1de', null, 'Turboprop (ATR)']]],
+  ['b', [['#2a2a2a', '#d0d4da', null, 'Zakenjet']]], ['g', [['#c8102e', '#c8102e', null, 'Cessna']]], ['h', [['#ffcc00', '#2a2a2a', null, 'Helikopter']]],
+];
+const hexRgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const img = (s) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.src = s; });
+function tint(s, i, tail, eng, body) {
+  const w = s.frameW, h = s.frameH, sx = (i % s.cols) * w, sy = Math.floor(i / s.cols) * h;
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
+  g.drawImage(s.base, sx, sy, w, h, 0, 0, w, h);
+  const m = document.createElement('canvas').getContext('2d'); m.canvas.width = w; m.canvas.height = h; m.drawImage(s.mask, sx, sy, w, h, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h), mk = m.getImageData(0, 0, w, h).data, d = px.data, T = hexRgb(tail), E = hexRgb(eng), B = body ? hexRgb(body) : null;
+  for (let k = 0; k < d.length; k += 4) {
+    if (!mk[k + 3]) continue;
+    const col = mk[k] > 128 ? T : mk[k + 2] > 128 ? E : mk[k + 1] > 128 ? B : null; if (!col) continue;
+    const sh = Math.min(1.15, (d[k] + d[k + 1] + d[k + 2]) / (3 * 228));
+    const g0 = (col[0] + col[1] + col[2]) / 3; for (let c = 0; c < 3; c++) d[k + c] = Math.min(255, (col[c] * 0.82 + g0 * 0.18) * sh * 0.94);
+  }
+  g.putImageData(px, 0, 0); return c;
+}
+(async () => {
+  const idx = await (await fetch('../viewer/planes/index.json')).json(), S = {};
+  for (const f in idx) S[f] = { ...idx[f], base: await img(`../viewer/planes/${f}.webp`), mask: await img(`../viewer/planes/${f}-mask.png`), shadow: await img(`../viewer/planes/${f}-shadow.webp`) };
+  const cv = document.getElementById('c'), W = 1800, H = 1250; cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.fillStyle = '#c2b39a'; g.fillRect(0, 0, W, H);
+  g.strokeStyle = 'rgba(80,70,55,.18)'; g.lineWidth = 1; for (let x = -H; x < W; x += 60) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + H * 2, H); g.stroke(); g.beginPath(); g.moveTo(x, H); g.lineTo(x + H * 2, 0); g.stroke(); }
+  g.font = '500 15px "IBM Plex Mono", Menlo, monospace'; g.textAlign = 'center';
+  const heading = 20; // frame index: nose to the lower left, like a plane rolling toward the camera
+  const place = [[250, 230], [690, 230], [1130, 230], [1570, 230], [300, 600], [780, 600], [1260, 600], [1640, 640], [420, 1000], [1020, 1000], [1380, 960], [1580, 960], [1350, 1150], [1560, 1150], [1720, 1110]];
+  let p = 0;
+  for (const [fam, livs] of ROWS) for (const [tail, eng, body, name] of livs) {
+    const s = S[fam], [x, y] = place[p++]; if (!s) continue;
+    const i = fam === 'w' || fam === 'q' ? 18 : heading, sc = fam === 'g' || fam === 'h' ? 1.6 : fam === 'b' || fam === 't' || fam === 'r' ? 1.1 : 1;
+    const sx = (i % s.cols) * s.frameW, sy = Math.floor(i / s.cols) * s.frameH;
+    g.globalAlpha = 0.3; g.drawImage(s.shadow, sx, sy, s.frameW, s.frameH, x - s.ax * sc, y - s.ay * sc, s.frameW * sc, s.frameH * sc); g.globalAlpha = 1;
+    g.drawImage(tint(s, i, tail, eng, body), x - s.ax * sc, y - s.ay * sc, s.frameW * sc, s.frameH * sc);
+    g.lineWidth = 3; g.strokeStyle = 'rgba(23,26,33,.7)'; g.strokeText(name, x, y + s.frameH * sc * 0.28); g.fillStyle = '#fff'; g.fillText(name, x, y + s.frameH * sc * 0.28);
+  }
+  window.done = true;
+})();
+</script>
+</body>
+</html>
