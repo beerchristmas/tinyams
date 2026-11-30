@@ -18,14 +18,47 @@ const dm = a => { const o = new Float32Array(a.length); for (let i = 0; i < a.le
 const ZS = 0.35; // verticale schaal voor vlieghoogte
 
 // ───────────────────────── canvas & camera ─────────────────────────
-const cv = document.getElementById('c'), ctx = cv.getContext('2d');
-const cache = document.createElement('canvas'), sc = cache.getContext('2d');
-let W = 0, H = 0, DPR = 1;
-function resize() { DPR = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = cache.width = Math.round(W * DPR); cv.height = cache.height = Math.round(H * DPR); dirty = true; }
+const cv = document.getElementById('c'), ctx = cv.getContext('2d', { alpha: false });
+const hiCache = document.createElement('canvas'), hiSc = hiCache.getContext('2d', { alpha: false });
+const loCache = document.createElement('canvas'), loSc = loCache.getContext('2d', { alpha: false });
+const hiCloud = document.createElement('canvas'), hiCc = hiCloud.getContext('2d');
+const loCloud = document.createElement('canvas'), loCc = loCloud.getContext('2d');
+let cache = hiCache, sc = hiSc, cloudCache = hiCloud, cc = hiCc;
+const occCache = document.createElement('canvas'), oc = occCache.getContext('2d');
+const CACHE_PAD = 140, LO_PAD = 80; // vaste overscan-buffers (nooit heralloceren tijdens zoom/pan!)
+const cacheState = { x: 0, y: 0, wx: 0, wy: 0, zoom: 0, rot: 0, tilt: 0, W: 0, H: 0, dpr: 1, cloudScale: 1, nightQ: -1, hq: false, valid: false, cloudsValid: false, cloudsHavePixels: false, id: 0 };
+const occState = { key: '', x: 0, y: 0, ox: 0, oy: 0, w: 0, h: 0, pw: 0, ph: 0, dpr: 1 };
+let W = 0, H = 0, DPR = 1, LO_DPR = 1;
+const labelCache = new Map();
+const LBL_ATLAS = document.createElement('canvas'), lblAtlasCtx = LBL_ATLAS.getContext('2d');
+let lblAx = 0, lblAy = 0, lblRowH = 0;
+function resetLabelAtlas() {
+  labelCache.clear();
+  LBL_ATLAS.width = Math.max(512, Math.ceil(512 * DPR));
+  LBL_ATLAS.height = Math.max(512, Math.ceil(512 * DPR));
+  lblAx = 0; lblAy = 0; lblRowH = 0;
+}
+function resize() {
+  const newDpr = Math.min(2, devicePixelRatio || 1);
+  if (newDpr !== DPR || !LBL_ATLAS.width) { DPR = newDpr; resetLabelAtlas(); }
+  LO_DPR = DPR > 1.25 ? 1 : DPR;
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  const hiW = W + CACHE_PAD * 2, hiH = H + CACHE_PAD * 2;
+  hiCache.width = Math.max(1, Math.round(hiW * DPR)); hiCache.height = Math.max(1, Math.round(hiH * DPR));
+  const hiCs = Math.max(0.5, DPR * 0.5);
+  hiCloud.width = Math.max(1, Math.round(hiW * hiCs)); hiCloud.height = Math.max(1, Math.round(hiH * hiCs));
+  const loW = W + LO_PAD * 2, loH = H + LO_PAD * 2;
+  loCache.width = Math.max(1, Math.round(loW * LO_DPR)); loCache.height = Math.max(1, Math.round(loH * LO_DPR));
+  const loCs = Math.max(0.5, LO_DPR * 0.5);
+  loCloud.width = Math.max(1, Math.round(loW * loCs)); loCloud.height = Math.max(1, Math.round(loH * loCs));
+  cacheState.valid = false; occState.key = ''; dirty = true;
+}
 let dirty = true;
 const HOME = { rot: -0.5, tilt: 0.64 };
 const cam = { x: 0, y: 0, zoom: 0.1, rot: HOME.rot, tilt: HOME.tilt, c: 1, s: 0, zt: 0.8 };
 const camT = { rot: null, zoom: null, x: null, y: null };
+const SUN_SHIFT = { x: -Math.sin(250 * rad) / Math.tan(40 * rad), y: Math.cos(250 * rad) / Math.tan(40 * rad) }; // schaduw per meter hoogte
 function camTrig(v = cam) { v.c = Math.cos(v.rot); v.s = Math.sin(v.rot); v.zt = Math.sqrt(1 - v.tilt * v.tilt); }
 function view(x, y, z = 0, v = cam) { return [x * v.c - y * v.s, (x * v.s + y * v.c) * v.tilt - z * v.zt]; }
 function S(x, y, z = 0, v = cam) { const rx = x * v.c - y * v.s, ry = (x * v.s + y * v.c) * v.tilt - z * v.zt; return [(v.W || W) / 2 + (rx - v.x) * v.zoom, (v.H || H) / 2 + (ry - v.y) * v.zoom]; }
@@ -34,16 +67,26 @@ const depth = (x, y) => x * cam.s + y * cam.c;
 function unS(sx, sy) { const rx = (sx - W / 2) / cam.zoom + cam.x, ry = ((sy - H / 2) / cam.zoom + cam.y) / cam.tilt; return { x: rx * cam.c + ry * cam.s, y: -rx * cam.s + ry * cam.c }; }
 
 // ───────────────────────── kaart opbouwen ─────────────────────────
-const TS = 800, tiles = new Map(), BIG = { paths: {}, blds: [], big: true };
+const TS = 800, STS = 3200, tiles = new Map(), superTiles = new Map(), BIG = { paths: {}, blds: [], big: true };
+const LOW_ZOOM_SKIP = new Set(['ST', 'HD', 'MK', 'SQ', 'TC', 'TL']);
 function bboxOf(f) { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < f.length; i += 2) { const x = f[i], y = f[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return [x0, y0, x1, y1]; }
+function superTileFor(i, j) {
+  const si = Math.floor(i / 4), sj = Math.floor(j / 4), k = si + ',' + sj;
+  let st = superTiles.get(k);
+  if (!st) { st = { i: si, j: sj, x0: si * STS - 400, y0: sj * STS - 400, x1: (si + 1) * STS + 400, y1: (sj + 1) * STS + 400, cx: (si + .5) * STS, cy: (sj + .5) * STS, paths: {}, bpaths: {}, blayers: [] }; superTiles.set(k, st); }
+  return st;
+}
 function tileFor(f) {
   const b = bboxOf(f); if (b[2] - b[0] > TS * 1.4 || b[3] - b[1] > TS * 1.4) return BIG;
   const i = Math.floor((b[0] + b[2]) / 2 / TS), j = Math.floor((b[1] + b[3]) / 2 / TS), k = i + ',' + j;
-  let t = tiles.get(k); if (!t) { t = { i, j, x0: i * TS - 320, y0: j * TS - 320, x1: (i + 1) * TS + 320, y1: (j + 1) * TS + 320, cx: (i + .5) * TS, cy: (j + .5) * TS, paths: {}, bpaths: {}, blds: [] }; tiles.set(k, t); }
+  let t = tiles.get(k); if (!t) { t = { i, j, x0: i * TS - 320, y0: j * TS - 320, x1: (i + 1) * TS + 320, y1: (j + 1) * TS + 320, cx: (i + .5) * TS, cy: (j + .5) * TS, paths: {}, bpaths: {}, blayers: [], blds: [], st: superTileFor(i, j) }; tiles.set(k, t); }
   return t;
 }
 function addPath(p, f, closed) { p.moveTo(f[0], f[1]); for (let i = 2; i < f.length; i += 2) p.lineTo(f[i], f[i + 1]); if (closed) p.closePath(); }
-function add(key, f, closed, t = tileFor(f)) { addPath(t.paths[key] || (t.paths[key] = new Path2D()), f, closed); }
+function add(key, f, closed, t = tileFor(f)) {
+  addPath(t.paths[key] || (t.paths[key] = new Path2D()), f, closed);
+  if (!t.big && !LOW_ZOOM_SKIP.has(key)) addPath(t.st.paths[key] || (t.st.paths[key] = new Path2D()), f, closed);
+}
 const isClosed = f => f.length > 6 && f[0] === f[f.length - 2] && f[1] === f[f.length - 1];
 
 const LANDC = ['#88a25a', '#90a75e', '#a2ad6c', '#5a7849', '#6f8852', '#bdb7aa', '#b5afa5', '#b8a383', '#aaa286', '#7f9a63', '#97a967', '#80a05b', '#d4735f', '#74767b'];
@@ -135,38 +178,107 @@ const BRIDGES = [], STANDS = [];
 const ROOF = [['#9b5b4b', '#7e6a63', '#5f6670', '#a3664f'], '#9aa0a6', '#c5c8ca', '#b9bfc5', '#8f877b', '#b2b2af', '#dbe7e9', '#7a6f6a', '#dfe2e4', '#e3e3e0', '#6f6a66'];
 const WALL = ['#ddd4c6', '#d2ccc2', '#aeb3b8', '#a7b1ba', '#a69d91', '#a8a8a4', '#c6d6d8', '#a09186', '#b9c0c8', '#cfcfcb', '#8a837c'];
 const BLDS = [];
+const HB_FINE = [3, 5, 7, 9, 12, 16, 22, 30, 42, 60, 90, 130];
+const HB_COARSE = [4, 9, 18, 36, 80];
+function nearestBucket(h, arr) { let best = arr[0], bd = Math.abs(best - h); for (let i = 1; i < arr.length; i++) { const d = Math.abs(arr[i] - h); if (d < bd) { bd = d; best = arr[i]; } } return best; }
 function addBuilding(h, t, f) {
   const n = f.length / 2; let a = 0, cx = 0, cy = 0;
   for (let i = 0; i < n; i++) { const j = (i + 1) % n; a += f[2 * i] * f[2 * j + 1] - f[2 * j] * f[2 * i + 1]; cx += f[2 * i]; cy += f[2 * i + 1]; }
   cx /= n; cy /= n;
   const roof = t === 0 ? ROOF[0][(Math.abs(cx * 7.13 + cy * 3.71) | 0) & 3] : ROOF[t];
-  const b = { f, h: Math.max(2, h), t, roof, wall: WALL[t], cx, cy, area: Math.abs(a) / 2, sg: a > 0 ? 1 : -1 };
+  const area = Math.abs(a) / 2;
+  const b = { id: BLDS.length, f, h: Math.max(2, h), t, roof, wall: WALL[t], wallRGB: hex2rgb(WALL[t]), cx, cy, area, rad: Math.sqrt(area), sg: a > 0 ? 1 : -1 };
   const tile = tileFor(f); tile.blds.push(b); BLDS.push(b);
-  const hb = [3, 5, 7, 9, 12, 16, 22, 30, 42, 60, 90, 130].reduce((p, c) => Math.abs(c - b.h) < Math.abs(p - b.h) ? c : p);
-  const k = roof + '|' + b.wall + '|' + hb; addPath(tile.bpaths[k] || (tile.bpaths[k] = new Path2D()), f, true);
+  if (!tile.big) {
+    const hb = nearestBucket(b.h, HB_FINE);
+    const k = roof + '|' + b.wall + '|' + hb; addPath(tile.bpaths[k] || (tile.bpaths[k] = new Path2D()), f, true);
+    const chb = nearestBucket(b.h, HB_COARSE);
+    const ck = roof + '|' + b.wall + '|' + chb; addPath(tile.st.bpaths[ck] || (tile.st.bpaths[ck] = new Path2D()), f, true);
+  }
 }
 for (const [h, t, f] of D.bld) addBuilding(h / 10, t, dm(f));
 for (const t of TERMS) addBuilding(t.h, 8, t.f);
 for (const [h, f] of D.tower) addBuilding(h, 9, dm(f));
+function compileBLayers(map) {
+  for (const t of map.values()) {
+    const keys = Object.keys(t.bpaths);
+    const layers = new Array(keys.length);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i], [roof, wall, hb] = k.split('|');
+      layers[i] = { h: +hb, roof, wall: shade(wall, 0.8), p: t.bpaths[k] };
+    }
+    layers.sort((a, b) => a.h - b.h);
+    t.blayers = layers;
+    t.bpaths = null;
+  }
+}
+compileBLayers(tiles);
+compileBLayers(superTiles);
 const TOWER = D.tower.length ? (() => { const f = dm(D.tower[0][1]); const [x0, y0, x1, y1] = bboxOf(f); return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, h: D.tower[0][0] }; })() : null;
 
-// lichten
+// lichten: één keer per kleur gegroepeerd (i.p.v. 26x door alle 10.000 lichten lussen)
 const LIGHTS = new Float32Array(D.lights);
 const LCOL = ['#5b86ff', '#3dff8c', '#ffffff', '#fff1c9', '#ffffff', '#ffffff', '#ff3b30', '#ff4a3a', '#ffcc33', '#3dff8c', '#ff4a3a', '#ff4a3a', '#ff6a5a'];
+const LIGHTS_BY_COL = (() => {
+  const cnt = new Int32Array(LCOL.length);
+  for (let i = 0; i < LIGHTS.length; i += 3) { const c = LIGHTS[i + 2] | 0; if (c >= 0 && c < cnt.length) cnt[c]++; }
+  const out = LCOL.map((_, c) => ({ pts: new Float32Array(cnt[c] * 2), n: 0 }));
+  for (let i = 0; i < LIGHTS.length; i += 3) {
+    const c = LIGHTS[i + 2] | 0; if (c < 0 || c >= out.length) continue;
+    const g = out[c]; g.pts[g.n++] = LIGHTS[i]; g.pts[g.n++] = LIGHTS[i + 1];
+  }
+  return out;
+})();
+const visLightBuf = new Float32Array(LIGHTS.length);
 
-// auto's op de grotere wegen
-const CARS = [];
+// vooraf gerenderde lichtgloed (platformverlichting en één glow-atlas voor alle vliegtuiglichten)
+function makeGlowSprite(rgb, size = 32) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d'), h = size / 2;
+  const gr = g.createRadialGradient(h, h, 0, h, h, h);
+  gr.addColorStop(0, `rgba(${rgb},1)`); gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr; g.fillRect(0, 0, size, size);
+  return c;
+}
+const APRON_GLOW = makeGlowSprite('255,205,140', 64);
+const GLOW_ATLAS = (() => {
+  const c = document.createElement('canvas'); c.width = 96; c.height = 32;
+  const g = c.getContext('2d');
+  const cols = ['255,55,45', '60,255,120', '255,255,255'];
+  for (let i = 0; i < 3; i++) {
+    const cx = i * 32 + 16, gr = g.createRadialGradient(cx, 16, 0, cx, 16, 16);
+    gr.addColorStop(0, `rgba(${cols[i]},1)`); gr.addColorStop(1, `rgba(${cols[i]},0)`);
+    g.fillStyle = gr; g.fillRect(i * 32, 0, 32, 32);
+  }
+  return c;
+})();
+const STAND_LIGHTS = STANDS.filter(s => !(((s.x * 13 + s.y * 7) | 0) % 3)).map(s => [s.x - s.fx * 40, s.y - s.fy * 40]);
+
+// auto's op de grotere wegen (per weg gegroepeerd + bounding box voor culling)
+const CARS = [], CAR_ROADS = [];
 (() => {
   const r = rng(9), cols = ['#eeeeee', '#30343c', '#b8382b', '#2f5f9e', '#a8adb5', '#f5f5f5', '#556070', '#d9c9a3'];
   for (const [c, br, raw] of D.road) {
     if (c > 2) continue; const f = dm(raw); const cum = [0];
     for (let i = 2; i < f.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(f[i] - f[i - 2], f[i + 1] - f[i - 1]));
     const len = cum[cum.length - 1]; if (len < 200) continue;
-    const pl = { f, cum, len }, n = Math.round(len / (c === 0 ? 120 : 200));
-    for (let i = 0; i < n; i++) CARS.push({ pl, d: r() * len, v: (c === 0 ? 29 : 16) + r() * 6, col: cols[r() * cols.length | 0] });
+    const [x0, y0, x1, y1] = bboxOf(f);
+    const pl = { f, cum, len, x0, y0, x1, y1 }, n = Math.round(len / (c === 0 ? 120 : 200)), cars = [];
+    for (let i = 0; i < n; i++) { const car = { pl, d0: r() * len, v: (c === 0 ? 29 : 16) + r() * 6, col: cols[r() * cols.length | 0], seg: 1 }; CARS.push(car); cars.push(car); }
+    CAR_ROADS.push({ pl, cars });
   }
 })();
-function along(pl, d) { const { f, cum } = pl; let i = 1; while (i < cum.length - 1 && cum[i] < d) i++; const t = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return [lerp(f[2 * i - 2], f[2 * i], t), lerp(f[2 * i - 1], f[2 * i + 1], t)]; }
+function alongFast(pl, d, hint) {
+  const { f, cum } = pl; const m = cum.length - 1;
+  let i = hint;
+  if (i < 1 || i > m || cum[i - 1] > d || cum[i] < d) {
+    let lo = 1, hi = m;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < d) lo = mid + 1; else hi = mid; }
+    i = lo;
+  }
+  const t = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1);
+  return [lerp(f[2 * i - 2], f[2 * i], t), lerp(f[2 * i - 1], f[2 * i + 1], t), i];
+}
 
 // ───────────────────────── statische laag (cache) ─────────────────────────
 const STY = [
@@ -186,10 +298,13 @@ const STY = [
   { k: 'SQ', fill: '#cf4636', min: 0.5 },
   ...[8, 7, 6, 5, 4, 3, 2, 1, 0].map(c => ({ k: 'RB' + c, stroke: ROADC[c], w: ROADW[c] + 1, px: 1, shadow: true })),
 ];
-function visibleTiles(pad = 0) {
-  const pts = [unS(-pad, -pad - 300), unS(W + pad, -pad - 300), unS(-pad, H + pad), unS(W + pad, H + pad)];
-  const x0 = Math.min(...pts.map(p => p.x)), x1 = Math.max(...pts.map(p => p.x)), y0 = Math.min(...pts.map(p => p.y)), y1 = Math.max(...pts.map(p => p.y));
-  const out = []; for (const t of tiles.values()) if (t.x1 > x0 && t.x0 < x1 && t.y1 > y0 && t.y0 < y1) out.push(t);
+function visibleBounds(pad = 0) {
+  const p0 = unS(-pad, -pad - 300), p1 = unS(W + pad, -pad - 300), p2 = unS(-pad, H + pad), p3 = unS(W + pad, H + pad);
+  return [Math.min(p0.x, p1.x, p2.x, p3.x), Math.max(p0.x, p1.x, p2.x, p3.x), Math.min(p0.y, p1.y, p2.y, p3.y), Math.max(p0.y, p1.y, p2.y, p3.y)];
+}
+function visibleTiles(pad = 0, map = tiles) {
+  const [x0, x1, y0, y1] = visibleBounds(pad);
+  const out = []; for (const t of map.values()) if (t.x1 > x0 && t.x0 < x1 && t.y1 > y0 && t.y0 < y1) out.push(t);
   return out;
 }
 let litFaces = [];
@@ -197,7 +312,8 @@ function renderStatic(hq) {
   const c = sc; litFaces = [];
   c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = cloudColor(); c.fillRect(0, 0, cache.width, cache.height);
   aff(c); c.fillStyle = '#8fa45f'; c.beginPath(); c.arc(0, 0, D.radius, 0, 7); c.fill();
-  const vis = visibleTiles(), groups = [BIG, ...vis], z = cam.zoom;
+  const z = cam.zoom, lowZoom = hq ? z < 0.2 : z < 0.34;
+  const vis = visibleTiles(0, lowZoom ? superTiles : tiles), groups = [BIG, ...vis];
   c.lineJoin = 'round';
   for (const s of STY) {
     if (s.min && z < s.min) continue;
@@ -208,80 +324,149 @@ function renderStatic(hq) {
   if (z > 0.25) drawRunwayNumbers(c);
   // gebouwen
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  let nb = 0; for (const t of vis) nb += t.blds.length;
-  const near = hq && z > 0.42 && nb < 7000;
+  let nb = 0; if (!lowZoom) for (const t of vis) nb += t.blds.length;
+  const near = hq && !lowZoom && z > 0.42 && nb < 7000;
   const tl = vis.slice().sort((a, b) => depth(a.cx, a.cy) - depth(b.cx, b.cy));
   if (near) {
-    const list = []; const [ux0, uy0] = [0, -200]; for (const t of tl) for (const b of t.blds) { const [sx, sy] = S(b.cx, b.cy); if (sx > -400 && sx < W + 400 && sy > -300 && sy < H + 600) list.push(b); }
-    list.sort((a, b) => depth(a.cx, a.cy) - depth(b.cx, b.cy));
-    const bridgesAt = BRIDGES.map(b => ({ ...b, d: depth((b.ax + b.bx) / 2, (b.ay + b.by) / 2) })).sort((a, b) => a.d - b.d);
-    let bi = 0;
-    for (const b of list) { const d = depth(b.cx, b.cy); while (bi < bridgesAt.length && bridgesAt[bi].d < d) drawBridge(c, bridgesAt[bi++]); drawBuilding(c, b); }
-    while (bi < bridgesAt.length) drawBridge(c, bridgesAt[bi++]);
-  } else {
-    for (const t of tl) {
-      const keys = Object.keys(t.bpaths).sort((a, b) => +a.split('|')[2] - +b.split('|')[2]);
-      for (const k of keys) { const [roof, wall, hb] = k.split('|'), p = t.bpaths[k], h = +hb; aff(c, 0); c.fillStyle = shade(wall, 0.8); c.fill(p); if (h > 6) { aff(c, h * 0.5); c.fill(p); } aff(c, h); c.fillStyle = roof; c.fill(p); }
+    const list = [];
+    const cz = cam.zoom, cc0 = cam.c, cs0 = cam.s, ct0 = cam.tilt, ox = W / 2 - cam.x * cz, oy = H / 2 - cam.y * cz;
+    for (const t of tl) for (const b of t.blds) {
+      const sx = ox + (b.cx * cc0 - b.cy * cs0) * cz, sy = oy + (b.cx * cs0 + b.cy * cc0) * ct0 * cz;
+      if (sx > -400 && sx < W + 400 && sy > -300 && sy < H + 600) list.push(b);
     }
-    if (z > 0.2) { c.setTransform(DPR, 0, 0, DPR, 0, 0); for (const b of BRIDGES) drawBridge(c, b); }
+    list.sort((a, b) => depth(a.cx, a.cy) - depth(b.cx, b.cy));
+    const bridgesAt = [];
+    for (const b of BRIDGES) {
+      const sx = ox + (b.mx * cc0 - b.my * cs0) * cz, sy = oy + ((b.mx * cs0 + b.my * cc0) * ct0 - 4 * cam.zt) * cz;
+      if (sx > -80 && sx < W + 80 && sy > -80 && sy < H + 80) bridgesAt.push({ b, d: depth(b.mx, b.my) });
+    }
+    bridgesAt.sort((a, b) => a.d - b.d);
+    let bi = 0;
+    for (const b of list) { const d = depth(b.cx, b.cy); while (bi < bridgesAt.length && bridgesAt[bi].d < d) drawBridge(c, bridgesAt[bi++].b, true); drawBuilding(c, b); }
+    while (bi < bridgesAt.length) drawBridge(c, bridgesAt[bi++].b, true);
+  } else {
+    const zScale = z * cam.zt;
+    for (const t of tl) {
+      const layers = t.blayers;
+      for (let i = 0; i < layers.length; i++) {
+        const l = layers[i], h = l.h, hp = h * zScale;
+        if (hp >= 0.7) {
+          aff(c, 0); c.fillStyle = l.wall; c.fill(l.p);
+          if (hq && h > 6 && hp > 3.5) { aff(c, h * 0.5); c.fill(l.p); }
+        }
+        aff(c, h); c.fillStyle = l.roof; c.fill(l.p);
+      }
+    }
+    if (z > 0.2) { c.setTransform(DPR, 0, 0, DPR, 0, 0); for (const b of BRIDGES) drawBridge(c, b, hq); }
   }
   // labels in de kaart
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  if (z > 0.06 && z < 0.9) for (const r of RUNWAYS) { const [sx, sy] = S((r.A.x + r.B.x) / 2 + r.fy * 70, (r.A.y + r.B.y) / 2 - r.fx * 70); mapLabel(c, r.name, sx, sy, 10.5); }
-  if (z > 1.1) for (const g of D.gate) { const [sx, sy] = S(g[0], g[1], 6); mapLabel(c, g[2], sx, sy, 9); }
-  if (z > 0.25 && TOWER) { const [sx, sy] = S(TOWER.x, TOWER.y, TOWER.h + 12); mapLabel(c, 'Verkeerstoren', sx, sy, 9.5); }
+  if (z > 0.06 && z < 0.9) for (const r of RUNWAYS) { const [sx, sy] = S((r.A.x + r.B.x) / 2 + r.fy * 70, (r.A.y + r.B.y) / 2 - r.fx * 70); if (sx > -80 && sx < W + 80 && sy > -40 && sy < H + 40) mapLabel(c, r.name, sx, sy, 10.5); }
+  if (z > 1.1) for (const g of D.gate) { const [sx, sy] = S(g[0], g[1], 6); if (sx > -40 && sx < W + 40 && sy > -20 && sy < H + 20) mapLabel(c, g[2], sx, sy, 9); }
+  if (z > 0.25 && TOWER) { const [sx, sy] = S(TOWER.x, TOWER.y, TOWER.h + 12); if (sx > -80 && sx < W + 80 && sy > -40 && sy < H + 40) mapLabel(c, 'Verkeerstoren', sx, sy, 9.5); }
   // nacht
   if (night > 0.01) { c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = `rgba(10,16,40,${0.62 * night})`; c.fillRect(0, 0, cache.width, cache.height); }
   c.globalCompositeOperation = 'lighter';
   if (night > 0.01) {
     c.setTransform(DPR, 0, 0, DPR, 0, 0);
-    for (const [a, b, cc, d, k] of litFaces) { c.fillStyle = `rgba(255,190,105,${0.3 * night * k})`; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(cc[0], cc[1]); c.lineTo(d[0], d[1]); c.closePath(); c.fill(); }
-    // platformverlichting
-    for (const s of STANDS) { if (((s.x * 13 + s.y * 7) | 0) % 3) continue; const [sx, sy] = S(s.x - s.fx * 40, s.y - s.fy * 40); const r = Math.max(6, 70 * z); const g = c.createRadialGradient(sx, sy, 0, sx, sy, r); g.addColorStop(0, `rgba(255,205,140,${0.2 * night})`); g.addColorStop(1, 'rgba(255,205,140,0)'); c.fillStyle = g; c.fillRect(sx - r, sy - r, 2 * r, 2 * r); }
+    for (let i = 0; i < litFaces.length; i++) {
+      const lf = litFaces[i];
+      c.fillStyle = `rgba(255,190,105,${0.3 * night * lf[8]})`;
+      c.beginPath(); c.moveTo(lf[0], lf[1]); c.lineTo(lf[2], lf[3]); c.lineTo(lf[4], lf[5]); c.lineTo(lf[6], lf[7]); c.closePath(); c.fill();
+    }
+    // platformverlichting (vooraf gerenderde sprite i.p.v. 40 radial gradients)
+    const r = Math.max(6, 70 * z), r2 = 2 * r;
+    c.globalAlpha = 0.2 * night;
+    for (let i = 0; i < STAND_LIGHTS.length; i++) {
+      const [sx, sy] = S(STAND_LIGHTS[i][0], STAND_LIGHTS[i][1]);
+      if (sx + r < 0 || sx - r > W || sy + r < 0 || sy - r > H) continue;
+      c.drawImage(APRON_GLOW, sx - r, sy - r, r2, r2);
+    }
+    c.globalAlpha = 1;
   }
-  drawLights(c);
+  drawLights(c, hq);
   c.globalCompositeOperation = 'source-over';
 }
-function drawLights(c) {
-  const a = 0.28 + 0.72 * night, s = clamp(cam.zoom * 2.4, 1.1, 3.4) * DPR, Z = cam.zoom * DPR;
+function drawLights(c, hq = true) {
+  const a = 0.28 + 0.72 * night, s = clamp(cam.zoom * 2.4, 1.1, 3.4) * DPR, hs = s * 0.5, Z = cam.zoom * DPR;
   const A = cam.c * Z, B = cam.s * cam.tilt * Z, C = -cam.s * Z, Dd = cam.c * cam.tilt * Z, E = (W / 2 - cam.x * cam.zoom) * DPR, F = (H / 2 - cam.y * cam.zoom) * DPR;
+  const cw = cache.width + 5, ch = cache.height + 5;
   c.setTransform(1, 0, 0, 1, 0, 0);
-  const minor = cam.zoom > 0.08;
+  const minor = cam.zoom > (hq ? 0.08 : 0.22), doGlow = night > 0.3 && (hq || cam.zoom > 0.22), g = s * 3, hg = g * 0.5;
+  const step = (!hq && cam.zoom < 0.28) ? 4 : 2;
   for (let col = 0; col < LCOL.length; col++) {
     if (!minor && (col === 0 || col === 1 || col === 8)) continue;
+    const pts = LIGHTS_BY_COL[col].pts, len = pts.length;
+    if (!len) continue;
+    let n = 0;
+    for (let i = 0; i < len; i += step) {
+      const x = pts[i], y = pts[i + 1];
+      const sx = A * x + C * y + E, sy = B * x + Dd * y + F;
+      if (sx < -5 || sy < -5 || sx > cw || sy > ch) continue;
+      visLightBuf[n++] = sx; visLightBuf[n++] = sy;
+    }
+    if (!n) continue;
     const white = col >= 2 && col <= 5;
     c.fillStyle = LCOL[col]; c.globalAlpha = white ? 0.1 + 0.9 * night : a * (col === 0 ? 0.8 : 1);
-    for (let i = 0; i < LIGHTS.length; i += 3) { if (LIGHTS[i + 2] !== col) continue; const x = LIGHTS[i], y = LIGHTS[i + 1]; const sx = A * x + C * y + E, sy = B * x + Dd * y + F; if (sx < -5 || sy < -5 || sx > cache.width + 5 || sy > cache.height + 5) continue; c.fillRect(sx - s / 2, sy - s / 2, s, s); }
-    if (night > 0.3) { c.globalAlpha = 0.18 * night; const g = s * 3; for (let i = 0; i < LIGHTS.length; i += 3) { if (LIGHTS[i + 2] !== col) continue; const x = LIGHTS[i], y = LIGHTS[i + 1]; const sx = A * x + C * y + E, sy = B * x + Dd * y + F; if (sx < -5 || sy < -5 || sx > cache.width + 5 || sy > cache.height + 5) continue; c.fillRect(sx - g / 2, sy - g / 2, g, g); } }
+    for (let i = 0; i < n; i += 2) c.fillRect(visLightBuf[i] - hs, visLightBuf[i + 1] - hs, s, s);
+    if (doGlow) {
+      c.globalAlpha = 0.18 * night;
+      for (let i = 0; i < n; i += 2) c.fillRect(visLightBuf[i] - hg, visLightBuf[i + 1] - hg, g, g);
+    }
   }
   c.globalAlpha = 1;
 }
 function drawRunwayNumbers(c) {
   for (const code in ENDS) {
     const e = ENDS[code], num = code.slice(0, 2), let_ = code.slice(2);
+    const [sx, sy] = S(e.T.x + e.fx * 75, e.T.y + e.fy * 75);
+    if (sx < -60 || sx > W + 60 || sy < -60 || sy > H + 60) continue;
     aff(c); c.save(); c.translate(e.T.x + e.fx * 75, e.T.y + e.fy * 75); c.rotate(Math.atan2(e.fx, -e.fy));
     c.fillStyle = '#efefec'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = 'bold 20px Helvetica,Arial,sans-serif';
     c.save(); c.scale(0.8, 1.5); c.fillText(num, 0, -6); if (let_) c.fillText(let_, 0, 12); c.restore(); c.restore();
   }
 }
-function quadP(c, a, b, cc, d) { c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(cc[0], cc[1]); c.lineTo(d[0], d[1]); c.closePath(); }
-function drawBuilding(c, b) {
+function shadeRGB(rgb, f) { return `rgb(${clamp(rgb[0] * f | 0, 0, 255)},${clamp(rgb[1] * f | 0, 0, 255)},${clamp(rgb[2] * f | 0, 0, 255)})`; }
+const WIN_T8 = hex2rgb('#46657f'), WIN_T3 = hex2rgb('#4f6378'), WIN_T1 = hex2rgb('#6c737c');
+function drawBuilding(c, b, collectLit = true) {
   const f = b.f, n = f.length / 2, h = b.h, z = cam.zoom;
-  const win = b.t === 8 ? 1 : b.t === 3 ? 0.8 : b.t === 1 ? 0.6 : b.t === 0 ? 0.35 : 0;
+  const cc0 = cam.c, cs0 = cam.s, ct0 = cam.tilt, czt = cam.zt;
+  const ox = W / 2 - cam.x * z, oy = H / 2 - cam.y * z, dz = h * czt * z;
+  const win = collectLit ? (b.t === 8 ? 1 : b.t === 3 ? 0.8 : b.t === 1 ? 0.6 : b.t === 0 ? 0.35 : 0) : 0;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n, px = f[2 * i], py = f[2 * i + 1], qx = f[2 * j], qy = f[2 * j + 1];
     const nx = b.sg * (qy - py), ny = -b.sg * (qx - px), L = Math.hypot(nx, ny) || 1;
-    const vry = (nx * cam.s + ny * cam.c) / L; if (vry <= 0) continue;
-    const vrx = (nx * cam.c - ny * cam.s) / L;
-    const a = S(px, py, 0), bb = S(qx, qy, 0), cc = S(qx, qy, h), d = S(px, py, h);
-    quadP(c, a, bb, cc, d); c.fillStyle = shade(b.wall, 0.76 + 0.2 * vrx + 0.06 * vry); c.fill();
+    const vry = (nx * cs0 + ny * cc0) / L; if (vry <= 0) continue;
+    const vrx = (nx * cc0 - ny * cs0) / L;
+    const ax = ox + (px * cc0 - py * cs0) * z, ay = oy + (px * cs0 + py * cc0) * ct0 * z;
+    const bx = ox + (qx * cc0 - qy * cs0) * z, by = oy + (qx * cs0 + qy * cc0) * ct0 * z;
+    const cy = by - dz, dy = ay - dz;
+    c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.lineTo(bx, cy); c.lineTo(ax, dy); c.closePath();
+    c.fillStyle = shadeRGB(b.wallRGB, 0.76 + 0.2 * vrx + 0.06 * vry); c.fill();
     if (z > 0.7 && L > 3) {
-      if (b.t === 8 && h > 6) { quadP(c, S(px, py, 2.5), S(qx, qy, 2.5), S(qx, qy, h - 2), S(px, py, h - 2)); c.fillStyle = shade('#46657f', 0.85 + 0.2 * vrx); c.fill(); }
-      else if ((b.t === 3 || b.t === 1) && h > 5) { c.fillStyle = shade(b.t === 3 ? '#4f6378' : '#6c737c', 0.9 + 0.15 * vrx); for (let zz = 2; zz < h - 1.5; zz += 3.3) { quadP(c, S(px, py, zz), S(qx, qy, zz), S(qx, qy, zz + 1.3), S(px, py, zz + 1.3)); c.fill(); } }
+      if (b.t === 8 && h > 6) {
+        const d0 = 2.5 * czt * z, d1 = (h - 2) * czt * z;
+        c.beginPath(); c.moveTo(ax, ay - d0); c.lineTo(bx, by - d0); c.lineTo(bx, by - d1); c.lineTo(ax, ay - d1); c.closePath();
+        c.fillStyle = shadeRGB(WIN_T8, 0.85 + 0.2 * vrx); c.fill();
+      } else if ((b.t === 3 || b.t === 1) && h > 5) {
+        c.fillStyle = shadeRGB(b.t === 3 ? WIN_T3 : WIN_T1, 0.9 + 0.15 * vrx);
+        c.beginPath();
+        for (let zz = 2; zz < h - 1.5; zz += 3.3) {
+          const d0 = zz * czt * z, d1 = (zz + 1.3) * czt * z;
+          c.moveTo(ax, ay - d0); c.lineTo(bx, by - d0); c.lineTo(bx, by - d1); c.lineTo(ax, ay - d1); c.closePath();
+        }
+        c.fill();
+      }
     }
-    if (win) litFaces.push([a, bb, cc, d, win]);
+    if (win) litFaces.push([ax, ay, bx, by, bx, cy, ax, dy, win]);
   }
-  c.beginPath(); for (let i = 0; i < n; i++) { const [x, y] = S(f[2 * i], f[2 * i + 1], h); i ? c.lineTo(x, y) : c.moveTo(x, y); } c.closePath();
+  c.beginPath();
+  for (let i = 0; i < n; i++) {
+    const px = f[2 * i], py = f[2 * i + 1];
+    const x = ox + (px * cc0 - py * cs0) * z, y = oy + (px * cs0 + py * cc0) * ct0 * z - dz;
+    i ? c.lineTo(x, y) : c.moveTo(x, y);
+  }
+  c.closePath();
   c.fillStyle = b.roof; c.fill();
   if (z > 0.6) { c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 0.6; c.stroke(); }
   if (z > 0.55 && b.area > 700 && (b.t === 2 || b.t === 3 || b.t === 8)) drawRoofDetail(c, b);
@@ -300,65 +485,137 @@ function drawRoofDetail(c, b) {
       panels.moveTo(x - ux * hw - vx * hh, y - uy * hw - vy * hh); panels.lineTo(x + ux * hw - vx * hh, y + uy * hw - vy * hh); panels.lineTo(x + ux * hw + vx * hh, y + uy * hw + vy * hh); panels.lineTo(x - ux * hw + vx * hh, y - uy * hw + vy * hh); panels.closePath(); np++;
     }
     const nu = Math.min(14, 2 + b.area / 900 | 0);
-    for (let k = 0, tries = 0; k < nu && tries < 60; tries++) { const x = x0 + r() * (x1 - x0), y = y0 + r() * (y1 - y0); if (!inside(x, y)) continue; const w = 3 + r() * 5, l = 3 + r() * 7; units.push({ pts: [[-l, -w], [l, -w], [l, w], [-l, w]].map(([a, s]) => [x + ux * a / 2 + vx * s / 2, y + uy * a / 2 + vy * s / 2]), h: 1.5 + r() * 2.5 }); k++; }
+    for (let k = 0, tries = 0; k < nu && tries < 60; tries++) {
+      const x = x0 + r() * (x1 - x0), y = y0 + r() * (y1 - y0); if (!inside(x, y)) continue;
+      const w = 3 + r() * 5, l = 3 + r() * 7;
+      const pts = [[-l, -w], [l, -w], [l, w], [-l, w]].map(([a, s]) => [x + ux * a / 2 + vx * s / 2, y + uy * a / 2 + vy * s / 2]);
+      let a0 = 0; for (let i = 0; i < 4; i++) { const p = pts[i], q = pts[(i + 1) % 4]; a0 += p[0] * q[1] - q[0] * p[1]; }
+      units.push({ pts, h: 1.5 + r() * 2.5, sg: a0 > 0 ? 1 : -1 }); k++;
+    }
     b.det = { panels: np ? panels : null, units };
   }
   if (b.det.panels) { aff(c, b.h + 0.3); c.fillStyle = '#2c3b52'; c.fill(b.det.panels); c.setTransform(DPR, 0, 0, DPR, 0, 0); }
-  for (const u of b.det.units) {
-    const pts = u.pts, top = b.h + u.h;
-    for (let i = 0; i < 4; i++) { const p = pts[i], q = pts[(i + 1) % 4]; quadP(c, S(p[0], p[1], b.h), S(q[0], q[1], b.h), S(q[0], q[1], top), S(p[0], p[1], top)); c.fillStyle = '#9aa1a8'; c.fill(); }
-    c.beginPath(); pts.forEach((p, i) => { const [x, y] = S(p[0], p[1], top); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.closePath(); c.fillStyle = '#d4d8dc'; c.fill();
-  }
-}
-// Een prisma op een veelhoek (wereldmeters), met zichtbare zijkanten gearceerd naar het licht en optioneel een
-// raamstrook (band: [kleur, z van, z tot]) op de lange zijden.
-function polyPrism(c, pts, z0, z1, top, side, band) {
-  let a = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p[0] * q[1] - q[0] * p[1]; }
-  const sg = a > 0 ? 1 : -1;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i], q = pts[(i + 1) % pts.length];
-    const nx = sg * (q[1] - p[1]), ny = -sg * (q[0] - p[0]), L = Math.hypot(nx, ny) || 1;
-    const vry = (nx * cam.s + ny * cam.c) / L; if (vry <= 0) continue;
-    const f = 0.78 + 0.2 * ((nx * cam.c - ny * cam.s) / L) + 0.06 * vry;
-    quadP(c, S(p[0], p[1], z0), S(q[0], q[1], z0), S(q[0], q[1], z1), S(p[0], p[1], z1)); c.fillStyle = shade(side, f); c.fill();
-    if (band && L > 3) {
-      const ex = (q[0] - p[0]) / L, ey = (q[1] - p[1]) / L, i0 = 0.5;
-      quadP(c, S(p[0] + ex * i0, p[1] + ey * i0, band[1]), S(q[0] - ex * i0, q[1] - ey * i0, band[1]), S(q[0] - ex * i0, q[1] - ey * i0, band[2]), S(p[0] + ex * i0, p[1] + ey * i0, band[2]));
-      c.fillStyle = shade(band[0], f); c.fill();
+  const units = b.det.units;
+  if (!units.length) return;
+  const z = cam.zoom, cc0 = cam.c, cs0 = cam.s, ct0 = cam.tilt, czt = cam.zt;
+  const ox = W / 2 - cam.x * z, oy = H / 2 - cam.y * z, dBase = b.h * czt * z;
+  // alle zichtbare zijkanten in één pad, daarna alle daken in één pad
+  c.beginPath();
+  for (let u0 = 0; u0 < units.length; u0++) {
+    const u = units[u0], pts = u.pts, dTop = (b.h + u.h) * czt * z;
+    for (let i = 0; i < 4; i++) {
+      const p = pts[i], q = pts[(i + 1) % 4];
+      const nx = u.sg * (q[1] - p[1]), ny = -u.sg * (q[0] - p[0]);
+      if (nx * cs0 + ny * cc0 <= 0) continue;
+      const ax = ox + (p[0] * cc0 - p[1] * cs0) * z, ay = oy + (p[0] * cs0 + p[1] * cc0) * ct0 * z;
+      const bx = ox + (q[0] * cc0 - q[1] * cs0) * z, by = oy + (q[0] * cs0 + q[1] * cc0) * ct0 * z;
+      c.moveTo(ax, ay - dBase); c.lineTo(bx, by - dBase); c.lineTo(bx, by - dTop); c.lineTo(ax, ay - dTop); c.closePath();
     }
   }
-  c.beginPath(); pts.forEach((p, i) => { const [x, y] = S(p[0], p[1], z1); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.closePath();
-  c.fillStyle = top; c.fill();
-  if (cam.zoom > 1.2) { c.strokeStyle = 'rgba(40,46,56,.35)'; c.lineWidth = 0.6; c.stroke(); }
+  c.fillStyle = '#9aa1a8'; c.fill();
+  c.beginPath();
+  for (let u0 = 0; u0 < units.length; u0++) {
+    const u = units[u0], pts = u.pts, dTop = (b.h + u.h) * czt * z;
+    for (let i = 0; i < 4; i++) {
+      const p = pts[i];
+      const x = ox + (p[0] * cc0 - p[1] * cs0) * z, y = oy + (p[0] * cs0 + p[1] * cc0) * ct0 * z - dTop;
+      i ? c.lineTo(x, y) : c.moveTo(x, y);
+    }
+    c.closePath();
+  }
+  c.fillStyle = '#d4d8dc'; c.fill();
 }
 const boxPts = (cx, cy, ux, uy, len, wid) => { const vx = -uy, vy = ux, l = len / 2, w = wid / 2; return [[cx - ux * l - vx * w, cy - uy * l - vy * w], [cx + ux * l - vx * w, cy + uy * l - vy * w], [cx + ux * l + vx * w, cy + uy * l + vy * w], [cx - ux * l + vx * w, cy - uy * l + vy * w]]; };
+const ngonPts = (cx, cy, r, n) => { const a = []; for (let i = 0; i < n; i++) a.push([cx + Math.cos((i / n) * 2 * Math.PI) * r, cy + Math.sin((i / n) * 2 * Math.PI) * r]); return a; };
 
-// Een vliegtuigbrug: draaipunt op een kolom bij de gevel, een tunnel met raamstrook, een cabine bij de deur en een
-// poot met wielen. Alles in meters en getekend van achter naar voor.
-function drawBridge(c, b) {
+function prepPrism(pts, z0, z1, top, side, band) {
+  const n = pts.length;
+  let a = 0; for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; }
+  const sg = a > 0 ? 1 : -1;
+  const flat = new Float32Array(n * 2), edges = new Float32Array(n * 5); // nx, ny, L, ex, ey
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], q = pts[(i + 1) % n];
+    flat[i * 2] = p[0]; flat[i * 2 + 1] = p[1];
+    const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy) || 1;
+    edges[i * 5] = sg * dy / L; edges[i * 5 + 1] = -sg * dx / L; edges[i * 5 + 2] = L;
+    edges[i * 5 + 3] = dx / L; edges[i * 5 + 4] = dy / L;
+  }
+  return { flat, n, edges, z0, z1, top, sideRGB: hex2rgb(side), band: band ? [hex2rgb(band[0]), band[1], band[2]] : null };
+}
+function drawPrism(c, pr) {
+  const { flat, n, edges, z0, z1, top, sideRGB, band } = pr;
+  const z = cam.zoom, cc0 = cam.c, cs0 = cam.s, ct0 = cam.tilt, czt = cam.zt;
+  const ox = W / 2 - cam.x * z, oy = H / 2 - cam.y * z, d0 = z0 * czt * z, d1 = z1 * czt * z;
+  for (let i = 0; i < n; i++) {
+    const e = i * 5, nx = edges[e], ny = edges[e + 1], L = edges[e + 2];
+    const vry = nx * cs0 + ny * cc0; if (vry <= 0) continue;
+    const f = 0.78 + 0.2 * (nx * cc0 - ny * cs0) + 0.06 * vry;
+    const j = (i + 1) % n, px = flat[i * 2], py = flat[i * 2 + 1], qx = flat[j * 2], qy = flat[j * 2 + 1];
+    const ax = ox + (px * cc0 - py * cs0) * z, ay = oy + (px * cs0 + py * cc0) * ct0 * z;
+    const bx = ox + (qx * cc0 - qy * cs0) * z, by = oy + (qx * cs0 + qy * cc0) * ct0 * z;
+    c.beginPath(); c.moveTo(ax, ay - d0); c.lineTo(bx, by - d0); c.lineTo(bx, by - d1); c.lineTo(ax, ay - d1); c.closePath();
+    c.fillStyle = shadeRGB(sideRGB, f); c.fill();
+    if (band && L > 3) {
+      const ex = edges[e + 3] * 0.5, ey = edges[e + 4] * 0.5;
+      const p1x = px + ex, p1y = py + ey, q1x = qx - ex, q1y = qy - ey;
+      const b0 = band[1] * czt * z, b1 = band[2] * czt * z;
+      const bax = ox + (p1x * cc0 - p1y * cs0) * z, bay = oy + (p1x * cs0 + p1y * cc0) * ct0 * z;
+      const bbx = ox + (q1x * cc0 - q1y * cs0) * z, bby = oy + (q1x * cs0 + q1y * cc0) * ct0 * z;
+      c.beginPath(); c.moveTo(bax, bay - b0); c.lineTo(bbx, bby - b0); c.lineTo(bbx, bby - b1); c.lineTo(bax, bay - b1); c.closePath();
+      c.fillStyle = shadeRGB(band[0], f); c.fill();
+    }
+  }
+  c.beginPath();
+  for (let i = 0; i < n; i++) {
+    const px = flat[i * 2], py = flat[i * 2 + 1];
+    const x = ox + (px * cc0 - py * cs0) * z, y = oy + (px * cs0 + py * cc0) * ct0 * z - d1;
+    i ? c.lineTo(x, y) : c.moveTo(x, y);
+  }
+  c.closePath();
+  c.fillStyle = top; c.fill();
+  if (z > 1.2) { c.strokeStyle = 'rgba(40,46,56,.35)'; c.lineWidth = 0.6; c.stroke(); }
+}
+
+// Alle 128 vliegtuigbruggen eenmalig voorberekenen (geen per-frame allocaties + frustum culling)
+for (const b of BRIDGES) {
   const dx = b.bx - b.ax, dy = b.by - b.ay, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
-  if (cam.zoom < 0.35) { // ver weg: een lichte streep is genoeg
-    const p = boxPts((b.ax + b.bx) / 2, (b.ay + b.by) / 2, ux, uy, L, 3);
-    c.beginPath(); p.forEach(([x, y], i) => { const [a, bb] = S(x, y, 6.3); i ? c.lineTo(a, bb) : c.moveTo(a, bb); }); c.closePath(); c.fillStyle = '#d6d9dc'; c.fill();
+  b.mx = (b.ax + b.bx) / 2; b.my = (b.ay + b.by) / 2;
+  const tA = 2.6, tB = L - 2.0, tl = Math.max(1, tB - tA), tm = (tA + tB) / 2;
+  const atx = (s) => b.ax + ux * s, aty = (s) => b.ay + uy * s;
+  const lx = atx(tA + tl * 0.72), ly = aty(tA + tl * 0.72);
+  b.simplePts = boxPts(b.mx, b.my, ux, uy, L, 3);
+  const sh = 5.2, sx = SUN_SHIFT.x * sh, sy = SUN_SHIFT.y * sh;
+  b.shPts = boxPts(atx(L / 2), aty(L / 2), ux, uy, L, 3.4).map(([x, y]) => [x + sx, y + sy]);
+  b.parts = [
+    { x: lx, y: ly, prisms: [prepPrism(boxPts(lx, ly, ux, uy, 0.7, 0.7), 0.9, 3.6, '#5a5f66', '#4a4e55'), prepPrism(boxPts(lx, ly, ux, uy, 1.2, 3.0), 0, 0.9, '#3e4248', '#33373c')] },
+    { x: b.ax, y: b.ay, prisms: [prepPrism(boxPts(b.ax, b.ay, ux, uy, 0.9, 0.9), 0, 3.2, '#8a9098', '#7a8088'), prepPrism(ngonPts(b.ax, b.ay, 2.6, 10), 3.2, 6.8, '#cfd3d7', '#b4bac1')] },
+    { x: atx(tm), y: aty(tm), prisms: [prepPrism(boxPts(atx(tm), aty(tm), ux, uy, tl, 3.0), 3.6, 6.3, '#dadde0', '#b8bec5', ['#4a5a6b', 4.6, 5.4])] },
+    { x: atx(L - 1.6), y: aty(L - 1.6), prisms: [prepPrism(boxPts(atx(L - 1.6), aty(L - 1.6), ux, uy, 3.2, 4.0), 3.3, 6.6, '#cdd1d5', '#a7aeb6', ['#3b4a5a', 4.4, 5.6])] },
+  ];
+}
+const bridgeOrder = [0, 1, 2, 3], bridgeDepth = [0, 0, 0, 0];
+function drawBridge(c, b, hq = true) {
+  const z = cam.zoom, cc0 = cam.c, cs0 = cam.s, ct0 = cam.tilt, czt = cam.zt;
+  const ox = W / 2 - cam.x * z, oy = H / 2 - cam.y * z;
+  const msx = ox + (b.mx * cc0 - b.my * cs0) * z, msy = oy + ((b.mx * cs0 + b.my * cc0) * ct0 - 4 * czt) * z;
+  if (msx < -80 || msx > W + 80 || msy < -80 || msy > H + 80) return;
+  if (z < 0.35 || (!hq && z < 0.75)) {
+    const p = b.simplePts, d6 = 6.3 * czt * z;
+    c.beginPath();
+    for (let i = 0; i < 4; i++) { const x = ox + (p[i][0] * cc0 - p[i][1] * cs0) * z, y = oy + (p[i][0] * cs0 + p[i][1] * cc0) * ct0 * z - d6; i ? c.lineTo(x, y) : c.moveTo(x, y); }
+    c.closePath(); c.fillStyle = '#d6d9dc'; c.fill();
     return;
   }
-  const tA = 2.6, tB = L - 2.0, tl = Math.max(1, tB - tA), tm = (tA + tB) / 2;
-  const at = (s) => [b.ax + ux * s, b.ay + uy * s];
-  const legAt = at(tA + tl * 0.72);
-  // schaduw op het platform
-  const sh = 5.2, sx = SUN_SHIFT.x * sh, sy = SUN_SHIFT.y * sh;
+  const sp = b.shPts;
   c.fillStyle = 'rgba(20,24,30,.22)';
-  c.beginPath(); boxPts(...at(L / 2), ux, uy, L, 3.4).forEach(([x, y], i) => { const [a, bb] = S(x + sx, y + sy, 0); i ? c.lineTo(a, bb) : c.moveTo(a, bb); }); c.closePath(); c.fill();
-  const parts = [
-    { d: depth(...legAt), f: () => { polyPrism(c, boxPts(...legAt, ux, uy, 0.7, 0.7), 0.9, 3.6, '#5a5f66', '#4a4e55'); polyPrism(c, boxPts(...legAt, ux, uy, 1.2, 3.0), 0, 0.9, '#3e4248', '#33373c'); } },
-    { d: depth(b.ax, b.ay), f: () => { polyPrism(c, boxPts(b.ax, b.ay, ux, uy, 0.9, 0.9), 0, 3.2, '#8a9098', '#7a8088'); polyPrism(c, ngonPts(b.ax, b.ay, 2.6, 10), 3.2, 6.8, '#cfd3d7', '#b4bac1'); } },
-    { d: depth(...at(tm)), f: () => polyPrism(c, boxPts(...at(tm), ux, uy, tl, 3.0), 3.6, 6.3, '#dadde0', '#b8bec5', ['#4a5a6b', 4.6, 5.4]) },
-    { d: depth(...at(L - 1.6)), f: () => polyPrism(c, boxPts(...at(L - 1.6), ux, uy, 3.2, 4.0), 3.3, 6.6, '#cdd1d5', '#a7aeb6', ['#3b4a5a', 4.4, 5.6]) },
-  ];
-  parts.sort((p, q) => p.d - q.d);
-  for (const p of parts) p.f();
+  c.beginPath();
+  for (let i = 0; i < 4; i++) { const x = ox + (sp[i][0] * cc0 - sp[i][1] * cs0) * z, y = oy + (sp[i][0] * cs0 + sp[i][1] * cc0) * ct0 * z; i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.closePath(); c.fill();
+  const parts = b.parts;
+  for (let i = 0; i < 4; i++) { bridgeDepth[i] = parts[i].x * cs0 + parts[i].y * cc0; bridgeOrder[i] = i; }
+  for (let i = 1; i < 4; i++) { const k = bridgeOrder[i], dk = bridgeDepth[k]; let j = i - 1; while (j >= 0 && bridgeDepth[bridgeOrder[j]] > dk) { bridgeOrder[j + 1] = bridgeOrder[j]; j--; } bridgeOrder[j + 1] = k; }
+  for (let i = 0; i < 4; i++) { const ps = parts[bridgeOrder[i]].prisms; for (let j = 0; j < ps.length; j++) drawPrism(c, ps[j]); }
 }
-const ngonPts = (cx, cy, r, n) => { const a = []; for (let i = 0; i < n; i++) a.push([cx + Math.cos((i / n) * 2 * Math.PI) * r, cy + Math.sin((i / n) * 2 * Math.PI) * r]); return a; };
 function mapLabel(c, t, x, y, size) { c.font = `600 ${size}px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3; c.strokeStyle = 'rgba(30,35,45,.55)'; c.strokeText(t, x, y); c.fillStyle = 'rgba(255,255,255,.92)'; c.fillText(t, x, y); }
 
 // ───────────────────────── vliegtuigen ─────────────────────────
@@ -444,7 +701,9 @@ const LIV = {
   EXS: ['Jet2', '#f6f7f9', '#d71920', '#d71920', null], SXS: ['SunExpress', '#f6f7f9', '#f6a800', '#f6a800', null], EWG: ['Eurowings', '#f6f7f9', '#a3195b', '#a3195b', null], LGL: ['Luxair', '#f6f7f9', '#4fb1e3', '#4fb1e3', null],
   SYP: ['', '#f6f7f9', '#58606c', '#b8bec6', null], NJE: ['NetJets', '#f6f7f9', '#2a2a2a', '#d0d4da', null],
 };
-const livOf = cs => { const l = LIV[(cs || '').slice(0, 3)]; return l ? { name: l[0], short: (l[0].split(' ')[0] || '').toUpperCase(), body: l[1], tail: l[2], eng: l[3], roof: l[4] } : { name: '', short: '', body: '#f2f4f6', tail: '#8a93a6', eng: '#b9bfc7', roof: null }; };
+const LIV_DEF = { name: '', short: '', body: '#f2f4f6', tail: '#8a93a6', eng: '#b9bfc7', roof: null };
+const LIV_OBJ = Object.fromEntries(Object.entries(LIV).map(([k, l]) => [k, { name: l[0], short: (l[0].split(' ')[0] || '').toUpperCase(), body: l[1], tail: l[2], eng: l[3], roof: l[4] }]));
+const livOf = cs => (cs && cs.length >= 3 && LIV_OBJ[cs.slice(0, 3)]) || LIV_DEF;
 
 function drawAircraft(c, o, x, y, z, hdg, k, liv, v = cam, alpha = 1, t = 0) {
   const sh = shapeFor(o.type), F = sh.F, r = F.r * k;
@@ -675,8 +934,17 @@ function buildClouds() {
   }
   const n = WX ? Math.round(clamp((WX.cloud_cover - 60) / 40, 0, 1) * 5) : 0;
   for (let i = 0; i < n; i++) { const p = HOLE[r() * HOLE.length | 0]; inner.push({ x: p.x + (r() - 0.5) * 800, y: p.y + (r() - 0.5) * 800, s: 400 + r() * 400, v: r() * 4 | 0, z: 700 + r() * 200, inner: 1 }); }
+  cacheState.cloudsValid = false; dirty = true;
 }
-const fog = document.createElement('canvas'), fc = fog.getContext('2d');
+// Eén herbruikbare radiale gradiënt-stempel voor het wolkgat (i.p.v. 35 createRadialGradient-calls per frame)
+const holeStamp = (() => {
+  const s = 128, c = document.createElement('canvas'); c.width = c.height = s;
+  const g = c.getContext('2d'), h = s / 2;
+  const gr = g.createRadialGradient(h, h, h * 0.6, h, h, h);
+  gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, s, s);
+  return c;
+})();
 async function loadWx() {
   try {
     const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=52.31&longitude=4.76&current=temperature_2m,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation,weather_code,visibility&wind_speed_unit=kn&timezone=Europe%2FAmsterdam');
@@ -687,33 +955,101 @@ async function loadWx() {
   setTimeout(loadWx, 10 * 60 * 1000);
 }
 function wxDesc(c) { if (c == null) return ''; if (c === 0) return 'helder'; if (c <= 2) return 'licht bewolkt'; if (c === 3) return 'bewolkt'; if (c <= 48) return 'mist'; if (c <= 57) return 'motregen'; if (c <= 67) return 'regen'; if (c <= 77) return 'sneeuw'; if (c <= 82) return 'buien'; return 'onweer'; }
+function renderCloudCache(cDpr) {
+  if (cloudMode === 'off') { cacheState.cloudsHavePixels = false; return; }
+  const R0 = holeR(), rx = cam.zoom;
+  // Controleer of het hele zichtbare vak volledig in één heldere cirkel van HOLE ligt (convexiteit!)
+  const dz500 = 500 * cam.zt * rx;
+  const c0 = unS(0, dz500), c1 = unS(W, dz500), c2 = unS(0, H + dz500), c3 = unS(W, H + dz500);
+  let fogAllClear = false;
+  for (let i = 0; i < HOLE.length; i++) {
+    const p = HOLE[i], rClear = R0 * p.w * 0.88, r2 = rClear * rClear;
+    if ((c0.x - p.x) ** 2 + (c0.y - p.y) ** 2 < r2 && (c1.x - p.x) ** 2 + (c1.y - p.y) ** 2 < r2 &&
+        (c2.x - p.x) ** 2 + (c2.y - p.y) ** 2 < r2 && (c3.x - p.x) ** 2 + (c3.y - p.y) ** 2 < r2) {
+      fogAllClear = true; break;
+    }
+  }
+  // Verzamel alleen zichtbare ring-wolken (culling vóór sorteren!)
+  const visRing = [];
+  const cc0 = cam.c, cs0 = cam.s, ct0 = cam.tilt, czt = cam.zt, ox = W / 2 - cam.x * rx, oy = H / 2 - cam.y * rx, hf = 0.45 + ct0 * 0.35;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i], w = p.s * rx * 2, h = w * hf;
+    const sx = ox + (p.x * cc0 - p.y * cs0) * rx, sy = oy + ((p.x * cs0 + p.y * cc0) * ct0 - p.z * czt) * rx;
+    if (sx + w * 0.5 < 0 || sx - w * 0.5 > W || sy + h * 0.5 < 0 || sy - h * 0.5 > H) continue;
+    visRing.push({ d: p.x * cs0 + p.y * cc0, sx, sy, w, h, v: p.v });
+  }
+  if (fogAllClear && !visRing.length) { cacheState.cloudsHavePixels = false; return; }
+  cacheState.cloudsHavePixels = true;
+  // Wolken zijn zacht/pluizig: halve resolutie t.o.v. static cache bespaart 75% GPU-fillrate zonder kwaliteitsverlies
+  const scale = Math.max(0.5, cDpr * 0.5);
+  cacheState.cloudScale = scale;
+  const cw = cloudCache.width, ch = cloudCache.height;
+  if (!cw || !ch) { cacheState.cloudsHavePixels = false; return; }
+  cc.setTransform(1, 0, 0, 1, 0, 0); cc.globalCompositeOperation = 'source-over'; cc.clearRect(0, 0, cw, ch);
+  if (!fogAllClear) {
+    const dRgb = hex2rgb(CLOUD_DAY), nRgb = hex2rgb(CLOUD_NIGHT);
+    cc.fillStyle = `rgb(${lerp(dRgb[0], nRgb[0], night) | 0},${lerp(dRgb[1], nRgb[1], night) | 0},${lerp(dRgb[2], nRgb[2], night) | 0})`;
+    cc.fillRect(0, 0, cw, ch);
+    cc.globalCompositeOperation = 'destination-out'; cc.setTransform(scale, 0, 0, scale, 0, 0);
+    for (let i = 0; i < HOLE.length; i++) {
+      const p = HOLE[i], r1 = R0 * p.w * rx * 1.5, ry1 = r1 * ct0;
+      const sx = ox + (p.x * cc0 - p.y * cs0) * rx, sy = oy + ((p.x * cs0 + p.y * cc0) * ct0 - 500 * czt) * rx;
+      if (sx + r1 < 0 || sx - r1 > W || sy + ry1 < 0 || sy - ry1 > H) continue;
+      cc.drawImage(holeStamp, sx - r1, sy - ry1, r1 * 2, ry1 * 2);
+    }
+    cc.globalCompositeOperation = 'source-over';
+  }
+  if (visRing.length) {
+    const sets = night > 0.5 ? PUFF.night : PUFF.day;
+    visRing.sort((a, b) => a.d - b.d);
+    cc.setTransform(scale, 0, 0, scale, 0, 0); cc.globalAlpha = 0.95;
+    for (let i = 0; i < visRing.length; i++) { const q = visRing[i]; cc.drawImage(sets[q.v], q.sx - q.w * 0.5, q.sy - q.h * 0.5, q.w, q.h); }
+    cc.globalAlpha = 1;
+  }
+}
+function drawCachedLayer(c, src, srcScale, smooth) {
+  const scale = cam.zoom / cacheState.zoom;
+  const dRot = cam.rot - cacheState.rot, dTilt = cam.tilt - cacheState.tilt;
+  if (Math.abs(dRot) < 1e-5 && Math.abs(dTilt) < 1e-5 && Math.abs(scale - 1) < 1e-4) {
+    const dx = W * 0.5 + (cacheState.x - cam.x) * cam.zoom - cacheState.W * 0.5;
+    const dy = H * 0.5 + (cacheState.y - cam.y) * cam.zoom - cacheState.H * 0.5;
+    if (dx <= 0.5 && dy <= 0.5 && dx + cacheState.W >= W - 0.5 && dy + cacheState.H >= H - 0.5) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.imageSmoothingEnabled = smooth;
+      c.imageSmoothingQuality = 'low';
+      c.drawImage(src, -dx * srcScale, -dy * srcScale, W * srcScale, H * srcScale, 0, 0, cv.width, cv.height);
+      return;
+    }
+  }
+  const [px, py] = S(cacheState.wx, cacheState.wy, 0, cam);
+  c.save();
+  c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  c.imageSmoothingEnabled = true;
+  c.imageSmoothingQuality = 'low';
+  c.translate(px, py);
+  if (Math.abs(dRot) > 1e-5 || Math.abs(dTilt) > 1e-5) {
+    c.scale(1, cam.tilt);
+    c.rotate(dRot);
+    c.scale(scale, scale / cacheState.tilt);
+  } else {
+    c.scale(scale, scale);
+  }
+  c.drawImage(src, -cacheState.W * 0.5, -cacheState.H * 0.5, cacheState.W, cacheState.H);
+  c.restore();
+}
 function drawClouds(c, dt) {
   if (cloudMode === 'off') return;
-  const R0 = holeR(), sets = night > 0.5 ? PUFF.night : PUFF.day, col = hex2rgb(CLOUD_DAY).map((v, i) => lerp(v, hex2rgb(CLOUD_NIGHT)[i], night) | 0);
-  c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  // dichte deken buiten het gat
-  const rx = cam.zoom;
-  // mistdeken met een zacht gat in de vorm van het vliegveld
-  if (fog.width !== cv.width || fog.height !== cv.height) { fog.width = cv.width; fog.height = cv.height; }
-  fc.setTransform(1, 0, 0, 1, 0, 0); fc.globalCompositeOperation = 'source-over'; fc.clearRect(0, 0, fog.width, fog.height);
-  fc.fillStyle = `rgb(${col})`; fc.fillRect(0, 0, fog.width, fog.height);
-  fc.globalCompositeOperation = 'destination-out'; fc.setTransform(DPR, 0, 0, DPR, 0, 0);
-  for (const p of HOLE) {
-    const [sx, sy] = S(p.x, p.y, 500), r1 = R0 * p.w * rx * 1.5;
-    fc.save(); fc.translate(sx, sy); fc.scale(1, cam.tilt);
-    const g = fc.createRadialGradient(0, 0, r1 * 0.6, 0, 0, r1); g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-    fc.fillStyle = g; fc.fillRect(-r1, -r1, 2 * r1, 2 * r1); fc.restore();
+  if (cacheState.cloudsHavePixels && cloudCache.width && cloudCache.height) {
+    drawCachedLayer(c, cloudCache, cacheState.cloudScale, true);
   }
-  c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(fog, 0, 0); c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  // pluizige rand
-  const items = [];
-  for (const p of ring) items.push([depth(p.x, p.y), p.x, p.y, p]);
-  for (const p of inner) { p.x += dt * 4; items.push([depth(p.x, p.y), p.x, p.y, p]); }
-  items.sort((a, b) => a[0] - b[0]);
-  for (const [, x, y, p] of items) {
-    const [sx, sy] = S(x, y, p.z), w = p.s * rx * 2, h = w * (0.45 + cam.tilt * 0.35);
-    if (sx + w < 0 || sx - w > W || sy + h < 0 || sy - h > H) continue;
-    c.globalAlpha = p.inner ? 0.4 : 0.95; c.drawImage(sets[p.v], sx - w / 2, sy - h / 2, w, h);
+  if (!inner.length) return;
+  const sets = night > 0.5 ? PUFF.night : PUFF.day, rx = cam.zoom, hf = 0.45 + cam.tilt * 0.35;
+  c.setTransform(DPR, 0, 0, DPR, 0, 0); c.globalAlpha = 0.4;
+  for (let i = 0; i < inner.length; i++) {
+    const p = inner[i]; p.x += dt * 4;
+    const [sx, sy] = S(p.x, p.y, p.z), w = p.s * rx * 2, h = w * hf;
+    if (sx + w * 0.5 < 0 || sx - w * 0.5 > W || sy + h * 0.5 < 0 || sy - h * 0.5 > H) continue;
+    c.drawImage(sets[p.v], sx - w * 0.5, sy - h * 0.5, w, h);
   }
   c.globalAlpha = 1;
 }
@@ -727,20 +1063,56 @@ function sunAlt(ms, lat, lon) {
 
 // ───────────────────────── frame ─────────────────────────
 let selected = null, follow = false, hover = null, tvMode = false, tvNext = 0, showLabels = true, showTrails = true;
-let tLast = performance.now(), tNow = 0, lastKey = '', lastChange = 0, hqDone = false, flightsDirty = true, lastDetect = 0;
-const screenPlanes = [];
+let tLast = performance.now(), tNow = 0, lastChange = 0, lastDrawT = 0, flightsDirty = true, lastDetect = 0, lastSunT = -1e9, cachedSunAlt = 0;
+let prevCamX = 0, prevCamY = 0, prevCamZoom = 0, prevCamRot = 0, prevCamTilt = 0;
+const screenPlanes = [], planeList = [];
+function rebuildStatic(hq, leadX = 0, leadY = 0) {
+  if (!W || !H) return;
+  const pad = hq ? CACHE_PAD : LO_PAD;
+  const cDpr = hq ? DPR : LO_DPR;
+  cache = hq ? hiCache : loCache; sc = hq ? hiSc : loSc;
+  cloudCache = hq ? hiCloud : loCloud; cc = hq ? hiCc : loCc;
+  const cW = W + pad * 2, cH = H + pad * 2;
+  const cx = cam.x + leadX, cy = cam.y + leadY;
+  const ry0 = cy / cam.tilt;
+  cacheState.wx = cx * cam.c + ry0 * cam.s;
+  cacheState.wy = -cx * cam.s + ry0 * cam.c;
+  const sW = W, sH = H, sD = DPR, sx0 = cam.x, sy0 = cam.y;
+  W = cW; H = cH; DPR = cDpr; cam.x = cx; cam.y = cy;
+  try {
+    renderStatic(hq);
+    renderCloudCache(cDpr);
+  } finally {
+    W = sW; H = sH; DPR = sD; cam.x = sx0; cam.y = sy0;
+  }
+  cacheState.x = cx; cacheState.y = cy; cacheState.zoom = cam.zoom;
+  cacheState.rot = cam.rot; cacheState.tilt = cam.tilt;
+  cacheState.W = cW; cacheState.H = cH; cacheState.dpr = cDpr;
+  cacheState.nightQ = (night * 60) | 0; cacheState.hq = hq;
+  cacheState.valid = true; cacheState.cloudsValid = true; cacheState.id++;
+}
+let rafId = 0, idleTimer = 0;
+function wakeNow() {
+  lastChange = performance.now();
+  lastDrawT = 0;
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+  if (!rafId) rafId = requestAnimationFrame(frame);
+}
 function frame(now) {
+  rafId = 0;
   const dt = Math.min(0.1, (now - tLast) / 1000); tLast = now; tNow = now / 1000;
   if (mode === 'sim') { simT += dt; if (simT > simNext) { const k = Math.random(); const kind = k < 0.5 ? 'arr' : 'dep', code = (kind === 'arr' ? SIM_ARR : SIM_DEP)[Math.random() < 0.6 ? 0 : 1]; if (!ENDS[code] || runwayBusy(code)) simNext = simT + 4; else { simPlane(kind, code); simNext = simT + 22 + Math.random() * 30; } } }
   for (const o of planes.values()) {
     if (o.live) updateLive(o, dt, now); else updateSim(o, dt);
-    if (!o.ground && o.altm > 5) { const t = o.trail, l = t[t.length - 1]; if (!l || Math.hypot(l.x - o.x, l.y - o.y) > 150) { t.push({ x: o.x, y: o.y, z: o.altm }); if (t.length > 80) t.shift(); } }
+    if (!o.ground && o.altm > 5) { const t = o.trail, l = t[t.length - 1]; if (!l || (l.x - o.x) ** 2 + (l.y - o.y) ** 2 > 22500) { t.push({ x: o.x, y: o.y, z: o.altm }); if (t.length > 80) t.shift(); } }
     if (o.live) wantRoute(o.call);
   }
   if (now - lastDetect > 1000) { detectRunways(now); lastDetect = now; }
-  for (const car of CARS) { car.d += car.v * dt; if (car.d > car.pl.len) car.d = 0; }
-  const alt = sunAlt(Date.now(), 52.31, 4.76), tgt = lightMode === 'day' ? 0 : lightMode === 'night' ? 1 : clamp((4 - alt) / 10, 0, 1);
-  const nn = lerp(night, tgt, 1 - Math.exp(-dt * 3)); if (Math.abs(nn - night) > 0.0005) night = nn;
+  if (now - lastSunT > 2000) { cachedSunAlt = sunAlt(Date.now(), 52.31, 4.76); lastSunT = now; }
+  const tgt = lightMode === 'day' ? 0 : lightMode === 'night' ? 1 : clamp((4 - cachedSunAlt) / 10, 0, 1);
+  const nn = lerp(night, tgt, 1 - Math.exp(-dt * 3));
+  const nightChanging = Math.abs(nn - night) > 0.0005;
+  if (nightChanging) night = nn;
 
   if (snd.n) { if (selected && planes.has(selected.id)) sndUpdate(selected); else sndStop(); }
   if (tvMode) tvTick(now);
@@ -751,68 +1123,170 @@ function frame(now) {
   if (follow && selected && planes.has(selected.id)) { const [rx, ry] = view(selected.x, selected.y, selected.altm * ZS); const k = 1 - Math.exp(-dt * 3); cam.x = lerp(cam.x, rx, k); cam.y = lerp(cam.y, ry, k); }
   else if (camT.x != null) { const k = 1 - Math.exp(-dt * 3); cam.x = lerp(cam.x, camT.x, k); cam.y = lerp(cam.y, camT.y, k); if (Math.hypot(cam.x - camT.x, cam.y - camT.y) < 0.5) camT.x = camT.y = null; }
 
-  const key = [cam.x.toFixed(1), cam.y.toFixed(1), cam.zoom.toFixed(5), cam.rot.toFixed(4), cam.tilt.toFixed(4), W, H, (night * 60) | 0].join();
-  if (key !== lastKey || dirty) { lastKey = key; dirty = false; lastChange = now; hqDone = false; renderStatic(false); }
-  else if (!hqDone && now - lastChange > 160) { hqDone = true; renderStatic(true); }
+  const camMoved = Math.abs(cam.x - prevCamX) > 0.05 || Math.abs(cam.y - prevCamY) > 0.05 || Math.abs(cam.zoom - prevCamZoom) > 1e-6 || Math.abs(cam.rot - prevCamRot) > 1e-5 || Math.abs(cam.tilt - prevCamTilt) > 1e-5;
+  const vx = cam.x - prevCamX, vy = cam.y - prevCamY;
+  prevCamX = cam.x; prevCamY = cam.y; prevCamZoom = cam.zoom; prevCamRot = cam.rot; prevCamTilt = cam.tilt;
+  if (camMoved) lastChange = now;
 
-  ctx.setTransform(1, 0, 0, 1, 0, 0); if (cache.width && cache.height) ctx.drawImage(cache, 0, 0); // bij het opstarten kan het venster nog 0 groot zijn
-  drawDynamic(dt);
+  const nightQ = (night * 60) | 0;
+  let needRebuild = !cacheState.valid || dirty || !cacheState.cloudsValid || nightQ !== cacheState.nightQ;
+  let panOnly = false;
+  if (!needRebuild) {
+    const rotDiff = Math.abs(cam.rot - cacheState.rot), tiltDiff = Math.abs(cam.tilt - cacheState.tilt);
+    const scale = cam.zoom / cacheState.zoom;
+    const [px, py] = S(cacheState.wx, cacheState.wy, 0, cam);
+    const rotMargin = Math.abs(rotDiff) * Math.max(W, H) * 0.6;
+    const dw = cacheState.W * scale - rotMargin * 2, dh = cacheState.H * scale - rotMargin * 2;
+    const covered = px - dw * 0.5 <= 0.5 && py - dh * 0.5 <= 0.5 && px + dw * 0.5 >= W - 0.5 && py + dh * 0.5 >= H - 0.5;
+    panOnly = rotDiff < 0.0003 && tiltDiff < 0.0003 && Math.abs(scale - 1) < 0.001;
+    if (rotDiff > 0.022 || tiltDiff > 0.015 || !covered || scale > 1.38 || scale < 0.72) needRebuild = true;
+  }
+  let didRebuild = false;
+  if (needRebuild) {
+    dirty = false; didRebuild = true;
+    const maxLead = LO_PAD * 0.55 / cam.zoom;
+    const leadX = panOnly ? clamp(vx * 8, -maxLead, maxLead) : 0;
+    const leadY = panOnly ? clamp(vy * 8, -maxLead, maxLead) : 0;
+    rebuildStatic(false, leadX, leadY);
+  } else {
+    const staleTransform = Math.abs(cam.zoom / cacheState.zoom - 1) > 0.001 || Math.abs(cam.rot - cacheState.rot) > 0.0003 || Math.abs(cam.tilt - cacheState.tilt) > 0.0003;
+    if ((!cacheState.hq || staleTransform) && now - lastChange > 150) { rebuildStatic(true, 0, 0); didRebuild = true; }
+  }
+
+  const drawDt = lastDrawT ? Math.min(0.1, (now - lastDrawT) / 1000) : dt;
+  lastDrawT = now;
+  if (cache.width && cache.height && cacheState.valid) {
+    drawCachedLayer(ctx, cache, cacheState.dpr, cacheState.dpr !== DPR);
+  }
+  drawDynamic(drawDt);
   if (!drawUI.t || now - drawUI.t > 500) { drawUI.t = now; drawUI(); }
-  requestAnimationFrame(frame);
+
+  // Adaptieve idle-pacing: volle 60fps bij interactie/beweging/regen; laat compositor echt slapen in rust
+  const rainActive = WX && (WX.precipitation > 0 || (WX.weather_code >= 51 && WX.weather_code <= 82));
+  const interactive = ptrs.size > 0 || camMoved || didRebuild || !cacheState.hq || camT.x != null || camT.zoom != null || camT.rot != null || follow || tvMode || rainActive || nightChanging || (now - lastChange < 350);
+  if (interactive) {
+    rafId = requestAnimationFrame(frame);
+  } else {
+    const waitMs = cam.zoom >= 0.4 ? 32 : 48;
+    idleTimer = setTimeout(() => { idleTimer = 0; if (!rafId) rafId = requestAnimationFrame(frame); }, waitMs);
+  }
 }
 // ── 3D-vliegtuigen: sprites uit planes/ (gerenderd door tinyams/render/planes.mjs, camera op 40°) ──
 const SPR = {};
+const SPR_ATLAS = document.createElement('canvas'); SPR_ATLAS.width = 2048; SPR_ATLAS.height = 2048;
+const sprAtlasCtx = SPR_ATLAS.getContext('2d');
+let sprAx = 0, sprAy = 0, sprRowH = 0;
+const sprBuild = document.createElement('canvas'), sprBuildCtx = sprBuild.getContext('2d');
+const sprScratch = document.createElement('canvas'), sprScratchCtx = sprScratch.getContext('2d');
 (async () => {
   try {
     const idx = await (await fetch('planes/index.json')).json();
     const ld = (s) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = s; });
     await Promise.all(Object.entries(idx).map(async ([f, info]) => {
       const [base, mask, shadow] = await Promise.all([ld(`planes/${f}.webp`), ld(`planes/${f}-mask.png`), ld(`planes/${f}-shadow.webp`)]);
-      SPR[f] = { ...info, base, mask, shadow, cache: new Map() };
+      SPR[f] = { ...info, base, mask, shadow, cache: new Map(), masksReady: false, mScale: info.frameW >= 250 ? 0.5 : 1 };
     }));
   } catch (e) { console.warn('vliegtuig-sprites niet geladen', e); }
 })();
-const rgbOf = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const rgbOf = (h) => hex2rgb(h);
 const light = (h) => { const [r, g, b] = rgbOf(h); return r * 0.3 + g * 0.59 + b * 0.11 > 215; };
-// Eén richting van een familie in de kleuren van een maatschappij, één keer geschilderd en bewaard.
-function spriteFrame(fam, i, liv) {
-  const s = SPR[fam], body = liv.roof || (light(liv.body) ? null : liv.body), key = i + liv.tail + liv.eng + body;
-  let c = s.cache.get(key); if (c) return c;
-  const w = s.frameW, h = s.frameH, sx = (i % s.cols) * w, sy = Math.floor(i / s.cols) * h;
-  c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(s.base, sx, sy, w, h, 0, 0, w, h);
-  const m = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); m.canvas.width = w; m.canvas.height = h; m.drawImage(s.mask, sx, sy, w, h, 0, 0, w, h);
-  const px = g.getImageData(0, 0, w, h), mk = m.getImageData(0, 0, w, h).data, d = px.data;
-  const T = rgbOf(liv.tail), E = rgbOf(liv.eng || '#c3c9d0'), B = body ? rgbOf(body) : null;
-  for (let k = 0; k < d.length; k += 4) {
+// Eenmalig per toestelfamilie: splits het RGB-masker in 3 alpha-maskers (staart/motor/romp) zodat
+// elke beschildering daarna 100% op de GPU in één enkele gedeelde atlas gebeurt (geen getImageData-stalls!).
+function ensureMasks(s) {
+  if (s.masksReady) return;
+  s.masksReady = true;
+  const sc0 = s.mScale, mw = Math.round(s.mask.width * sc0), mh = Math.round(s.mask.height * sc0);
+  const tmp = document.createElement('canvas'); tmp.width = mw; tmp.height = mh;
+  const tg = tmp.getContext('2d', { willReadFrequently: true });
+  tg.drawImage(s.mask, 0, 0, mw, mh);
+  const mk = tg.getImageData(0, 0, mw, mh).data;
+  const mkCanvas = () => { const c = document.createElement('canvas'); c.width = mw; c.height = mh; return c; };
+  const cT = mkCanvas(), cE = mkCanvas(), cB = mkCanvas();
+  const gT = cT.getContext('2d'), gE = cE.getContext('2d'), gB = cB.getContext('2d');
+  const iT = gT.createImageData(mw, mh), iE = gE.createImageData(mw, mh), iB = gB.createImageData(mw, mh);
+  const dT = iT.data, dE = iE.data, dB = iB.data;
+  for (let k = 0; k < mk.length; k += 4) {
     if (!mk[k + 3]) continue;
-    const col = mk[k] > 128 ? T : mk[k + 2] > 128 ? E : mk[k + 1] > 128 ? B : null; if (!col) continue;
-    const sh = Math.min(1.15, (d[k] + d[k + 1] + d[k + 2]) / (3 * 228)), g0 = (col[0] + col[1] + col[2]) / 3;
-    for (let q = 0; q < 3; q++) d[k + q] = Math.min(255, (col[q] * 0.82 + g0 * 0.18) * sh * 0.94);
+    if (mk[k] > 128) { dT[k] = dT[k + 1] = dT[k + 2] = dT[k + 3] = 255; }
+    else if (mk[k + 2] > 128) { dE[k] = dE[k + 1] = dE[k + 2] = dE[k + 3] = 255; }
+    else if (mk[k + 1] > 128) { dB[k] = dB[k + 1] = dB[k + 2] = dB[k + 3] = 255; }
   }
-  g.putImageData(px, 0, 0);
-  if (s.cache.size > 600) s.cache.clear();
-  s.cache.set(key, c);
-  return c;
+  gT.putImageData(iT, 0, 0); gE.putImageData(iE, 0, 0); gB.putImageData(iB, 0, 0);
+  s.mT = cT; s.mE = cE; s.mB = cB;
+  if (sc0 < 1) {
+    const sh = document.createElement('canvas'); sh.width = mw; sh.height = mh;
+    sh.getContext('2d').drawImage(s.shadow, 0, 0, mw, mh);
+    s.shadowSm = sh;
+  }
+}
+function tintHex(h) {
+  const [r, g, b] = rgbOf(h), g0 = (r + g + b) / 3, f = 0.94 * 255 / 228;
+  return `rgb(${clamp((r * 0.82 + g0 * 0.18) * f | 0, 0, 255)},${clamp((g * 0.82 + g0 * 0.18) * f | 0, 0, 255)},${clamp((b * 0.82 + g0 * 0.18) * f | 0, 0, 255)})`;
+}
+function paintRole(g, sheet, mx, my, mw, mh, cw, ch, colHex) {
+  if (sprScratch.width < cw || sprScratch.height < ch) { sprScratch.width = Math.max(sprScratch.width, cw); sprScratch.height = Math.max(sprScratch.height, ch); }
+  const mg = sprScratchCtx;
+  mg.globalCompositeOperation = 'copy';
+  mg.drawImage(sheet, mx, my, mw, mh, 0, 0, cw, ch);
+  mg.globalCompositeOperation = 'source-in';
+  mg.fillStyle = tintHex(colHex);
+  mg.fillRect(0, 0, cw, ch);
+  g.globalCompositeOperation = 'multiply';
+  g.drawImage(sprScratch, 0, 0, cw, ch, 0, 0, cw, ch);
+  g.globalCompositeOperation = 'source-over';
+}
+// Alle beschilderde vliegtuigsprites in één gedeelde GPU-atlas (voorkomt tientallen losse Skia-canvassen per frame).
+function spriteFrame(fam, i, liv, hiRes = false) {
+  const s = SPR[fam], body = liv.roof || (light(liv.body) ? null : liv.body), key = (hiRes ? 'H' : 'L') + i + liv.tail + liv.eng + body;
+  let rect = s.cache.get(key); if (rect) return rect;
+  ensureMasks(s);
+  const w = s.frameW, h = s.frameH, sx = (i % s.cols) * w, sy = Math.floor(i / s.cols) * h;
+  const sc0 = s.mScale, mw = Math.round(w * sc0), mh = Math.round(h * sc0), mx = Math.round(sx * sc0), my = Math.round(sy * sc0);
+  const cw = hiRes ? w : mw, ch = hiRes ? h : mh;
+  if (sprBuild.width < cw || sprBuild.height < ch) { sprBuild.width = Math.max(sprBuild.width, cw); sprBuild.height = Math.max(sprBuild.height, ch); }
+  const g = sprBuildCtx;
+  g.globalCompositeOperation = 'copy';
+  g.drawImage(s.base, sx, sy, w, h, 0, 0, cw, ch);
+  paintRole(g, s.mT, mx, my, mw, mh, cw, ch, liv.tail);
+  paintRole(g, s.mE, mx, my, mw, mh, cw, ch, liv.eng || '#c3c9d0');
+  if (body) paintRole(g, s.mB, mx, my, mw, mh, cw, ch, body);
+  if (sprAx + cw + 1 > SPR_ATLAS.width) { sprAx = 0; sprAy += sprRowH + 1; sprRowH = 0; }
+  if (sprAy + ch + 1 > SPR_ATLAS.height) {
+    sprAtlasCtx.clearRect(0, 0, SPR_ATLAS.width, SPR_ATLAS.height);
+    for (const k in SPR) SPR[k].cache.clear();
+    sprAx = 0; sprAy = 0; sprRowH = 0;
+  }
+  const ax = sprAx, ay = sprAy;
+  sprAtlasCtx.clearRect(ax, ay, cw, ch);
+  sprAtlasCtx.drawImage(sprBuild, 0, 0, cw, ch, ax, ay, cw, ch);
+  sprAx += cw + 1; if (ch > sprRowH) sprRowH = ch;
+  rect = { x: ax, y: ay, w: cw, h: ch };
+  s.cache.set(key, rect);
+  return rect;
 }
 // Welke van de 32 richtingen: koers ten opzichte van de kijkrichting van de camera (die kijkt naar azimut -rot).
 const frameIndex = (s, hdg, rot) => ((Math.round(((hdg + rot) / rad + 45) / (360 / s.headings)) % s.headings) + s.headings) % s.headings;
-const SUN_SHIFT = { x: -Math.sin(250 * rad) / Math.tan(40 * rad), y: Math.cos(250 * rad) / Math.tan(40 * rad) }; // schaduw per meter hoogte
-function drawSpritePlane(c, o, x, y, z, hdg, k, liv, v = cam, alpha = 1) {
+function drawSpritePlane(c, o, x, y, z, hdg, k, liv, v = cam, alpha = 1, hiRes = false) {
   const sh = shapeFor(o.type), s = SPR[sh.fam]; if (!s) return false;
   const m = v.zoom * (sh.L / s.L) * k / s.pxPerM; // schermpixels per spritepixel
   const i = frameIndex(s, hdg, v.rot), w = s.frameW * m, h = s.frameH * m;
-  c.setTransform(v.dpr || DPR, 0, 0, v.dpr || DPR, 0, 0);
-  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+  const dpr = v.dpr || DPR;
+  if (hiRes) { c.setTransform(dpr, 0, 0, dpr, 0, 0); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; }
+  const wantHi = hiRes || (m * dpr > 0.65 && s.mScale < 1);
+  const rect = spriteFrame(sh.fam, i, liv, wantHi);
   if (z < 600) { // schaduw op de grond, van de zon af, vager naarmate het toestel hoger vliegt
     const so = Math.min(z, 400) * 0.35, [gx, gy] = S(x + SUN_SHIFT.x * so, y + SUN_SHIFT.y * so, 0, v);
     c.globalAlpha = alpha * (z < 2 ? 0.32 : clamp(0.26 - z / 2500, 0.06, 0.26));
-    c.drawImage(s.shadow, (i % s.cols) * s.frameW, Math.floor(i / s.cols) * s.frameH, s.frameW, s.frameH, gx - s.ax * m, gy - s.ay * m, w, h);
+    if (!wantHi && s.shadowSm) {
+      const sw = Math.round(s.frameW * s.mScale), shh = Math.round(s.frameH * s.mScale);
+      c.drawImage(s.shadowSm, (i % s.cols) * sw, Math.floor(i / s.cols) * shh, sw, shh, gx - s.ax * m, gy - s.ay * m, w, h);
+    } else {
+      c.drawImage(s.shadow, (i % s.cols) * s.frameW, Math.floor(i / s.cols) * s.frameH, s.frameW, s.frameH, gx - s.ax * m, gy - s.ay * m, w, h);
+    }
   }
   const [sx, sy] = S(x, y, z, v);
   c.globalAlpha = alpha;
-  c.drawImage(spriteFrame(sh.fam, i, liv), sx - s.ax * m, sy - s.ay * m, w, h);
+  c.drawImage(SPR_ATLAS, rect.x, rect.y, rect.w, rect.h, sx - s.ax * m, sy - s.ay * m, w, h);
   c.globalAlpha = 1;
   return true;
 }
@@ -832,63 +1306,126 @@ function drawVehicle(c, o) {
 }
 
 // Vliegtuigen staan in een eigen laag bovenop de kaart. Een gebouw dat in beeld vóór een toestel aan de grond staat
-// (een pier met het toestel erachter) tekenen we daarom opnieuw, over het toestel heen.
+// (een pier met het toestel erachter) tekenen we daarom opnieuw, over het toestel heen. Gecachet per bouwset + view.
 function redrawOccluders(c, list) {
-  if (cam.zoom < 0.42) return;
-  const ground = list.filter((o) => o.ground && !o.vehicle && o.sx != null && o.sx > -100 && o.sx < W + 100 && o.sy > -100 && o.sy < H + 100);
-  if (!ground.length) return;
-  const vis = visibleTiles(), picked = new Set();
-  for (const o of ground) {
-    const d0 = depth(o.x, o.y), reach = shapeFor(o.type).Sp * 0.6 + 12;
-    for (const tile of vis) for (const b of tile.blds) {
-      if (picked.has(b) || b.h < 3) continue;
-      if (Math.hypot(b.cx - o.x, b.cy - o.y) > reach + Math.sqrt(b.area)) continue;
-      if (depth(b.cx, b.cy) > d0 + 2) picked.add(b);
+  if (cam.zoom < 0.42 || !cacheState.hq) return;
+  const picked = new Set();
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (!o.ground || o.vehicle || o.sx == null || o.sx < -100 || o.sx > W + 100 || o.sy < -100 || o.sy > H + 100) continue;
+    const d0 = depth(o.x, o.y), reach = shapeFor(o.type).Sp * 0.6 + 12, pad = reach + 200;
+    const i0 = Math.floor((o.x - pad) / TS), i1 = Math.floor((o.x + pad) / TS);
+    const j0 = Math.floor((o.y - pad) / TS), j1 = Math.floor((o.y + pad) / TS);
+    for (let ti = i0; ti <= i1; ti++) for (let tj = j0; tj <= j1; tj++) {
+      const tile = tiles.get(ti + ',' + tj); if (!tile) continue;
+      const blds = tile.blds;
+      for (let bi = 0; bi < blds.length; bi++) {
+        const b = blds[bi];
+        if (picked.has(b) || b.h < 3) continue;
+        const r = reach + b.rad, dx = b.cx - o.x, dy = b.cy - o.y;
+        if (dx * dx + dy * dy > r * r) continue;
+        if (depth(b.cx, b.cy) > d0 + 2) picked.add(b);
+      }
     }
   }
   if (!picked.size) return;
-  const keep = litFaces; litFaces = [];
+  const arr = [...picked].sort((a, b) => depth(a.cx, a.cy) - depth(b.cx, b.cy));
+  const nightQ = (night * 60) | 0;
+  let idKey = `${cam.zoom.toFixed(4)}|${cam.rot.toFixed(4)}|${cam.tilt.toFixed(4)}|${DPR}|${nightQ}|`;
+  for (let i = 0; i < arr.length; i++) idKey += arr[i].id + ',';
+  const shiftX = (occState.x - cam.x) * cam.zoom, shiftY = (occState.y - cam.y) * cam.zoom;
+  if (occState.key === idKey && Math.abs(shiftX) < 120 && Math.abs(shiftY) < 120 && occState.w > 0) {
+    c.setTransform(DPR, 0, 0, DPR, 0, 0);
+    c.drawImage(occCache, 0, 0, occState.pw, occState.ph, occState.ox + shiftX, occState.oy + shiftY, occState.w, occState.h);
+    return;
+  }
+  // Bereken krappe scherm-bounding-box rond de occluder-gebouwen
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  const z = cam.zoom, cc0 = cam.c, cs0 = cam.s, ct0 = cam.tilt, czt = cam.zt, ox0 = W / 2 - cam.x * z, oy0 = H / 2 - cam.y * z;
+  for (let i = 0; i < arr.length; i++) {
+    const b = arr[i], f = b.f, dz = (b.h + 5) * czt * z;
+    for (let k = 0; k < f.length; k += 2) {
+      const px = f[k], py = f[k + 1], sx = ox0 + (px * cc0 - py * cs0) * z, sy = oy0 + (px * cs0 + py * cc0) * ct0 * z;
+      if (sx < x0) x0 = sx; if (sx > x1) x1 = sx; if (sy - dz < y0) y0 = sy - dz; if (sy > y1) y1 = sy;
+    }
+  }
+  const bx0 = Math.max(-120, Math.floor(x0 - 8)), by0 = Math.max(-120, Math.floor(y0 - 8));
+  const bx1 = Math.min(W + 120, Math.ceil(x1 + 8)), by1 = Math.min(H + 120, Math.ceil(y1 + 8));
+  const bw = bx1 - bx0, bh = by1 - by0;
+  if (bw <= 0 || bh <= 0) return;
+  const pw = Math.round(bw * DPR), ph = Math.round(bh * DPR);
+  if (occCache.width < pw || occCache.height < ph) { occCache.width = Math.max(occCache.width, pw); occCache.height = Math.max(occCache.height, ph); }
+  oc.setTransform(1, 0, 0, 1, 0, 0); oc.clearRect(0, 0, pw, ph);
+  oc.setTransform(DPR, 0, 0, DPR, -bx0 * DPR, -by0 * DPR);
+  for (let i = 0; i < arr.length; i++) drawBuilding(oc, arr[i], false);
+  if (night > 0.01) {
+    oc.setTransform(1, 0, 0, 1, 0, 0);
+    oc.globalCompositeOperation = 'source-atop';
+    oc.fillStyle = `rgba(10,16,40,${0.62 * night})`;
+    oc.fillRect(0, 0, pw, ph);
+    oc.globalCompositeOperation = 'source-over';
+  }
+  occState.key = idKey; occState.x = cam.x; occState.y = cam.y; occState.ox = bx0; occState.oy = by0; occState.w = bw; occState.h = bh; occState.pw = pw; occState.ph = ph; occState.dpr = DPR;
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  for (const b of [...picked].sort((a, b) => depth(a.cx, a.cy) - depth(b.cx, b.cy))) drawBuilding(c, b);
-  litFaces = keep;
+  c.drawImage(occCache, 0, 0, pw, ph, bx0, by0, bw, bh);
 }
 
 function drawDynamic(dt) {
   const c = ctx;
-  // auto's
-  if (cam.zoom > 0.6) for (const car of CARS) { // kleine autootjes, met de weg mee gedraaid
-    const [x, y] = along(car.pl, car.d), [x2, y2] = along(car.pl, Math.min(car.pl.len, car.d + 3));
-    const [sx, sy] = S(x, y); if (sx < -10 || sy < -10 || sx > W + 10 || sy > H + 10) continue;
-    const a = Math.atan2(y2 - y, x2 - x) || 0;
-    aff(c, 0.8); c.translate(x, y); c.rotate(a);
-    c.fillStyle = 'rgba(0,0,0,.25)'; c.beginPath(); c.roundRect(-2.1, -0.6, 4.6, 2.2, 0.6); c.fill();
-    c.fillStyle = car.col; c.beginPath(); c.roundRect(-2.3, -0.95, 4.6, 1.9, 0.7); c.fill();
-    c.fillStyle = 'rgba(30,40,55,.55)'; c.fillRect(-0.9, -0.75, 2.1, 1.5);
-    c.fillStyle = car.col; c.fillRect(-0.5, -0.7, 1.2, 1.4);
-    if (night > 0.3) { c.fillStyle = '#fff3c4'; c.fillRect(2.1, -0.8, 0.3, 0.45); c.fillRect(2.1, 0.35, 0.3, 0.45); c.fillStyle = '#ff3b30'; c.fillRect(-2.35, -0.8, 0.25, 0.4); c.fillRect(-2.35, 0.4, 0.25, 0.4); }
+  // auto's: alleen op zichtbare wegen berekenen en tekenen
+  if (cam.zoom > 0.6) {
+    const [bx0, bx1, by0, by1] = visibleBounds(20);
+    for (let ri = 0; ri < CAR_ROADS.length; ri++) {
+      const road = CAR_ROADS[ri], pl = road.pl;
+      if (pl.x1 < bx0 || pl.x0 > bx1 || pl.y1 < by0 || pl.y0 > by1) continue;
+      const cars = road.cars;
+      for (let ci = 0; ci < cars.length; ci++) {
+        const car = cars[ci], d = (car.d0 + tNow * car.v) % pl.len;
+        const [x, y, seg] = alongFast(pl, d, car.seg); car.seg = seg;
+        const [sx, sy] = S(x, y); if (sx < -10 || sy < -10 || sx > W + 10 || sy > H + 10) continue;
+        const [x2, y2] = alongFast(pl, Math.min(pl.len, d + 3), seg);
+        const a = Math.atan2(y2 - y, x2 - x) || 0;
+        aff(c, 0.8); c.translate(x, y); c.rotate(a);
+        c.fillStyle = 'rgba(0,0,0,.25)'; c.beginPath(); c.roundRect(-2.1, -0.6, 4.6, 2.2, 0.6); c.fill();
+        c.fillStyle = car.col; c.beginPath(); c.roundRect(-2.3, -0.95, 4.6, 1.9, 0.7); c.fill();
+        c.fillStyle = 'rgba(30,40,55,.55)'; c.fillRect(-0.9, -0.75, 2.1, 1.5);
+        c.fillStyle = car.col; c.fillRect(-0.5, -0.7, 1.2, 1.4);
+        if (night > 0.3) { c.fillStyle = '#fff3c4'; c.fillRect(2.1, -0.8, 0.3, 0.45); c.fillRect(2.1, 0.35, 0.3, 0.45); c.fillStyle = '#ff3b30'; c.fillRect(-2.35, -0.8, 0.25, 0.4); c.fillRect(-2.35, 0.4, 0.25, 0.4); }
+      }
+    }
   }
   // vliegtuigen: grond eerst, dan lucht (ver weg eerst)
-  const list = [...planes.values()].sort((a, b) => (a.ground === b.ground ? 0 : a.ground ? -1 : 1) || (a.altm - b.altm) || (depth(a.x, a.y) - depth(b.x, b.y)));
-  if (showTrails) for (const o of list) drawTrail(c, o);
+  planeList.length = 0;
+  for (const o of planes.values()) planeList.push(o);
+  planeList.sort((a, b) => (a.ground === b.ground ? 0 : a.ground ? -1 : 1) || (a.altm - b.altm) || (depth(a.x, a.y) - depth(b.x, b.y)));
+  if (showTrails) drawTrails(c, planeList);
   if (selected && planes.has(selected.id)) drawRouteHint(c, selected);
-  for (const o of list) {
+  c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'low';
+  let needTf = false;
+  for (let i = 0; i < planeList.length; i++) {
+    const o = planeList[i];
     const z = o.altm * ZS, sh = shapeFor(o.type), minPx = o.ground ? 4 : 9, k = Math.max(1, minPx / (sh.L * cam.zoom));
     const [sx, sy] = S(o.x, o.y, z); o.sx = sx; o.sy = sy;
     if (sx < -100 || sy < -100 || sx > W + 100 || sy > H + 100) continue;
-    if (o.vehicle) { drawVehicle(c, o); o.k = 0.15; continue; }
-    if (!drawSpritePlane(c, o, o.x, o.y, z, o.hdg, k, livOf(o.call), cam, o.alpha ?? 1)) drawAircraft(c, o, o.x, o.y, z, o.hdg, k, livOf(o.call), cam, o.alpha ?? 1, tNow);
+    if (o.vehicle) { drawVehicle(c, o); o.k = 0.15; needTf = true; continue; }
+    if (needTf) { c.setTransform(DPR, 0, 0, DPR, 0, 0); needTf = false; }
+    if (!drawSpritePlane(c, o, o.x, o.y, z, o.hdg, k, livOf(o.call), cam, o.alpha ?? 1)) { drawAircraft(c, o, o.x, o.y, z, o.hdg, k, livOf(o.call), cam, o.alpha ?? 1, tNow); needTf = true; }
     o.k = k;
   }
-  redrawOccluders(c, list);
+  redrawOccluders(c, planeList);
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  drawPlaneLights(c, list);
+  drawPlaneLights(c, planeList);
   drawClouds(c, dt);
   drawRain(c);
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  // labels bovenop
+  c.imageSmoothingEnabled = false;
+  // labels bovenop (alles uit één enkele label-atlas)
   screenPlanes.length = 0;
-  for (const o of list) {
+  for (let i = 0; i < planeList.length; i++) {
+    const o = planeList[i];
     if (o.sx == null) continue; screenPlanes.push(o);
+    if (o.sx < -80 || o.sy < -40 || o.sx > W + 80 || o.sy > H + 40) continue;
     const show = o === selected || o === hover || (showLabels && (o.vehicle ? cam.zoom > 1.6 : (!o.ground || cam.zoom > 0.45)) && (o.alpha ?? 1) > 0.3);
     if (!show) continue;
     const off = Math.max(10, shapeFor(o.type).Sp * (o.k || 1) * cam.zoom * 0.45);
@@ -897,14 +1434,71 @@ function drawDynamic(dt) {
   if (selected && planes.has(selected.id)) { const o = selected; c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 1.5; c.beginPath(); c.arc(o.sx, o.sy, Math.max(14, shapeFor(o.type).Sp * (o.k || 1) * cam.zoom * 0.65), 0, 7); c.stroke(); }
 }
 function planeLabel(c, t, x, y, sel) {
-  c.font = `${sel ? 700 : 600} ${sel ? 12 : 10.5}px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif`; c.textAlign = 'center'; c.textBaseline = 'bottom';
-  c.lineWidth = 3; c.strokeStyle = 'rgba(25,30,40,.55)'; c.strokeText(t, x, y); c.fillStyle = sel ? '#fff' : 'rgba(255,255,255,.95)'; c.fillText(t, x, y);
+  const key = (sel ? '1' : '0') + t;
+  let item = labelCache.get(key);
+  if (!item) {
+    if (!LBL_ATLAS.width) resetLabelAtlas();
+    const g = lblAtlasCtx, font = `${sel ? 700 : 600} ${sel ? 12 : 10.5}px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif`;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.font = font;
+    const w = Math.ceil(g.measureText(t).width) + 8, h = sel ? 18 : 16;
+    const pw = Math.ceil(w * DPR), ph = Math.ceil(h * DPR);
+    if (lblAx + pw + 2 > LBL_ATLAS.width) { lblAx = 0; lblAy += lblRowH + 2; lblRowH = 0; }
+    if (lblAy + ph + 2 > LBL_ATLAS.height) {
+      g.clearRect(0, 0, LBL_ATLAS.width, LBL_ATLAS.height);
+      labelCache.clear(); lblAx = 0; lblAy = 0; lblRowH = 0;
+    }
+    const sx = lblAx, sy = lblAy;
+    g.clearRect(sx, sy, pw, ph);
+    g.save();
+    g.setTransform(DPR, 0, 0, DPR, sx, sy);
+    g.font = font; g.textAlign = 'center'; g.textBaseline = 'bottom';
+    g.lineWidth = 3; g.lineJoin = 'round'; g.strokeStyle = 'rgba(25,30,40,.55)';
+    g.strokeText(t, w * 0.5, h - 2);
+    g.fillStyle = sel ? '#fff' : 'rgba(255,255,255,.95)';
+    g.fillText(t, w * 0.5, h - 2);
+    g.restore();
+    lblAx += pw + 2; if (ph > lblRowH) lblRowH = ph;
+    item = { sx, sy, sw: pw, sh: ph, w, h };
+    labelCache.set(key, item);
+  }
+  c.drawImage(LBL_ATLAS, item.sx, item.sy, item.sw, item.sh, Math.round(x - item.w * 0.5), Math.round(y - item.h + 2), item.w, item.h);
 }
-function drawTrail(c, o) {
-  if (o.ground || o.trail.length < 2) return;
-  c.setTransform(DPR, 0, 0, DPR, 0, 0); c.beginPath();
-  o.trail.forEach((p, i) => { const [a, b] = S(p.x, p.y, p.z * ZS); i ? c.lineTo(a, b) : c.moveTo(a, b); }); const [a, b] = S(o.x, o.y, o.altm * ZS); c.lineTo(a, b);
-  c.strokeStyle = o === selected ? 'rgba(255,255,255,.85)' : `rgba(255,255,255,${0.25 * (o.alpha ?? 1)})`; c.lineWidth = o === selected ? 1.8 : 1; c.stroke();
+function drawTrails(c, list) {
+  c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const z = cam.zoom, cc0 = cam.c, cs0 = cam.s, ct0 = cam.tilt, czt = cam.zt, ox = W / 2 - cam.x * z, oy = H / 2 - cam.y * z;
+  let hasBatch = false;
+  c.beginPath();
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (o.ground || o.trail.length < 2) continue;
+    const isSel = o === selected, alpha = o.alpha ?? 1;
+    if (!isSel && alpha > 0.98) {
+      const tr = o.trail;
+      for (let j = 0; j < tr.length; j++) {
+        const p = tr[j], sx = ox + (p.x * cc0 - p.y * cs0) * z, sy = oy + ((p.x * cs0 + p.y * cc0) * ct0 - p.z * ZS * czt) * z;
+        j ? c.lineTo(sx, sy) : c.moveTo(sx, sy);
+      }
+      c.lineTo(ox + (o.x * cc0 - o.y * cs0) * z, oy + ((o.x * cs0 + o.y * cc0) * ct0 - o.altm * ZS * czt) * z);
+      hasBatch = true;
+    }
+  }
+  if (hasBatch) { c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 1; c.stroke(); }
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (o.ground || o.trail.length < 2) continue;
+    const isSel = o === selected, alpha = o.alpha ?? 1;
+    if (!isSel && alpha > 0.98) continue;
+    const tr = o.trail;
+    c.beginPath();
+    for (let j = 0; j < tr.length; j++) {
+      const p = tr[j], sx = ox + (p.x * cc0 - p.y * cs0) * z, sy = oy + ((p.x * cs0 + p.y * cc0) * ct0 - p.z * ZS * czt) * z;
+      j ? c.lineTo(sx, sy) : c.moveTo(sx, sy);
+    }
+    c.lineTo(ox + (o.x * cc0 - o.y * cs0) * z, oy + ((o.x * cs0 + o.y * cc0) * ct0 - o.altm * ZS * czt) * z);
+    c.strokeStyle = isSel ? 'rgba(255,255,255,.85)' : `rgba(255,255,255,${0.25 * alpha})`;
+    c.lineWidth = isSel ? 1.8 : 1; c.stroke();
+  }
 }
 function routeOf(o) { if (!o.live) return o.simRoute ? { origin: { iata_code: o.simRoute[0][0], municipality: o.simRoute[0][1] }, destination: { iata_code: o.simRoute[1][0], municipality: o.simRoute[1][1] } } : null; return routes.get(o.call) || null; }
 function bearing(lat1, lon1, lat2, lon2) { const φ1 = lat1 * rad, φ2 = lat2 * rad, Δ = (lon2 - lon1) * rad; return Math.atan2(Math.sin(Δ) * Math.cos(φ2), Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δ)); }
@@ -916,27 +1510,36 @@ function drawRouteHint(c, o) {
   const [a1, b1] = S(o.x, o.y, z), [a2, b2] = S(o.x + dx * 9000, o.y + dy * 9000, z + (toAMS ? 900 : 1500) * ZS); c.moveTo(a1, b1); c.lineTo(a2, b2); c.stroke(); c.setLineDash([]);
   planeLabel(c, (toAMS ? 'van ' : 'naar ') + (other.municipality || other.iata_code), a2, b2 - 4, false);
 }
+function drawGlowSprite(c, idx, x, y, r, alpha) {
+  const R = r * 2.5;
+  c.globalAlpha = alpha;
+  c.drawImage(GLOW_ATLAS, idx * 32, 0, 32, 32, x - R, y - R, R * 2, R * 2);
+}
 function drawPlaneLights(c, list) {
   const blink = (tNow % 1.1) < 0.12, strobe = (tNow % 1.3) < 0.07;
   c.globalCompositeOperation = 'lighter';
-  for (const o of list) {
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'low';
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
     if (o.sx == null || o.sx < -50 || o.sy < -50 || o.sx > W + 50 || o.sy > H + 50) continue;
     const sh = shapeFor(o.type), k = o.k || 1, z = o.altm * ZS, dx = Math.sin(o.hdg), dy = -Math.cos(o.hdg), rx = Math.cos(o.hdg), ry = Math.sin(o.hdg);
     const at = (u, v) => S(o.x + dx * u * k + rx * v * k, o.y + dy * u * k + ry * v * k, z + sh.F.r * k);
     const s = Math.max(1.4, 1.6 * cam.zoom * k);
     const moving = !o.ground || o.gs > 3;
-    if (moving && blink) glow(c, ...at(0, 0), s * 2, 'rgba(255,60,40,.95)');
+    if (moving && blink) { const [lx, ly] = at(0, 0); drawGlowSprite(c, 0, lx, ly, s * 2, 0.95); }
     if (night > 0.05 || !o.ground) {
       const tip = sh.Sp / 2 - 0.6, tx = sh.F.heli ? 0 : -(sh.F.sw || 0) * tip;
       const n = Math.max(0.35, night);
-      glow(c, ...at(tx, tip), s, `rgba(60,255,120,${0.9 * n})`); glow(c, ...at(tx, -tip), s, `rgba(255,50,50,${0.9 * n})`);
-      if (!o.ground && strobe) { glow(c, ...at(tx, tip), s * 2.2, '#fff'); glow(c, ...at(tx, -tip), s * 2.2, '#fff'); }
-      if (night > 0.1 && moving && (o.ground ? o.gs > 3 : o.altm < 900)) { const [a, b] = at(sh.L / 2, 0), [cc, d] = at(sh.L / 2 + (o.ground ? 60 : 160), 0); const g = c.createLinearGradient(a, b, cc, d); g.addColorStop(0, `rgba(255,248,215,${0.5 * night})`); g.addColorStop(1, 'rgba(255,248,215,0)'); c.strokeStyle = g; c.lineWidth = Math.max(2, 9 * cam.zoom * k); c.beginPath(); c.moveTo(a, b); c.lineTo(cc, d); c.stroke(); }
+      const [gx1, gy1] = at(tx, tip), [gx2, gy2] = at(tx, -tip);
+      drawGlowSprite(c, 1, gx1, gy1, s, 0.9 * n);
+      drawGlowSprite(c, 0, gx2, gy2, s, 0.9 * n);
+      if (!o.ground && strobe) { drawGlowSprite(c, 2, gx1, gy1, s * 2.2, 1); drawGlowSprite(c, 2, gx2, gy2, s * 2.2, 1); }
+      if (night > 0.1 && moving && (o.ground ? o.gs > 3 : o.altm < 900)) { c.globalAlpha = 1; const [a, b] = at(sh.L / 2, 0), [cc0, d] = at(sh.L / 2 + (o.ground ? 60 : 160), 0); const g = c.createLinearGradient(a, b, cc0, d); g.addColorStop(0, `rgba(255,248,215,${0.5 * night})`); g.addColorStop(1, 'rgba(255,248,215,0)'); c.strokeStyle = g; c.lineWidth = Math.max(2, 9 * cam.zoom * k); c.beginPath(); c.moveTo(a, b); c.lineTo(cc0, d); c.stroke(); }
     }
   }
+  c.globalAlpha = 1;
   c.globalCompositeOperation = 'source-over';
 }
-function glow(c, x, y, r, col) { const g = c.createRadialGradient(x, y, 0, x, y, r * 2.5); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(x - r * 2.5, y - r * 2.5, r * 5, r * 5); }
 function drawRain(c) {
   if (!WX || !(WX.precipitation > 0 || (WX.weather_code >= 51 && WX.weather_code <= 82))) return;
   if (!rain.length) for (let i = 0; i < 240; i++) rain.push({ x: Math.random(), y: Math.random(), v: 0.6 + Math.random() * 0.6 });
@@ -948,6 +1551,8 @@ function drawRain(c) {
 // ───────────────────────── UI ─────────────────────────
 const $ = id => document.getElementById(id);
 const nf = n => Math.round(n).toLocaleString('nl-NL');
+const TIME_FMT = new Intl.DateTimeFormat('nl-NL', { timeZone: 'Europe/Amsterdam', hour: '2-digit', minute: '2-digit' });
+let lastClockMin = -1, lastFlTxt = '', lastRwyTxt = '', lastRwHtml = '', lastFlHtml = '', lastBoardHtml = '';
 function titleCase(s) { return (s || '').toLowerCase().replace(/\b([a-zà-ÿ])/g, m => m.toUpperCase()).replace(/\b(Inc|Llc|Bv|Nv|Plc|Ltd|Ag|Sa)\b/g, m => m.toUpperCase()).replace(/\bKlm\b/g, 'KLM'); }
 function prettyModel(o, info) {
   let d = o.desc || (info ? `${info.manufacturer || ''} ${info.type || ''}` : '') || o.type || '–';
@@ -965,30 +1570,38 @@ function flightCat(o) { const r = routeOf(o); if (o.vehicle) return 'vehicle'; i
 let flTab = 'arr';
 function drawUI() {
   renderBoard();
-  const now = performance.now(), arr = [...planes.values()];
-  $('clock').textContent = new Date().toLocaleTimeString('nl-NL', { timeZone: 'Europe/Amsterdam', hour: '2-digit', minute: '2-digit' });
-  const lv = $('live'); if (mode === 'live') { lv.textContent = 'live'; lv.className = 'pill live'; lv.title = 'Bron: ' + liveSrc; } else if (mode === 'sim') { lv.textContent = 'simulatie'; lv.className = 'pill'; lv.title = 'Geen live data – start server.py voor live vliegtuigen'; }
-  $('nFl').textContent = `${arr.filter(o => !o.ground && !o.vehicle).length} in de lucht · ${arr.filter(o => o.ground && !o.vehicle).length} grond`;
+  const now = performance.now(), nowMs = Date.now(), min = Math.floor(nowMs / 60000);
+  if (min !== lastClockMin) { lastClockMin = min; $('clock').textContent = TIME_FMT.format(nowMs); }
+  const lv = $('live');
+  if (mode === 'live' && lv.textContent !== 'live') { lv.textContent = 'live'; lv.className = 'pill live'; lv.title = 'Bron: ' + liveSrc; }
+  else if (mode === 'sim' && lv.textContent !== 'simulatie') { lv.textContent = 'simulatie'; lv.className = 'pill'; lv.title = 'Geen live data – start server.py voor live vliegtuigen'; }
+  let nAir = 0, nGnd = 0;
+  for (const o of planes.values()) if (!o.vehicle) { if (o.ground) nGnd++; else nAir++; }
+  const flTxt = `${nAir} in de lucht · ${nGnd} grond`;
+  if (flTxt !== lastFlTxt) { lastFlTxt = flTxt; $('nFl').textContent = flTxt; }
   const L = [], Dp = []; for (const code in ENDS) { if (inUse(code, 'arr', now)) L.push(code); if (inUse(code, 'dep', now)) Dp.push(code); }
-  $('rwyUse').textContent = (L.length ? '↓ ' + L.join(' ') : '') + (L.length && Dp.length ? '  ' : '') + (Dp.length ? '↑ ' + Dp.join(' ') : '') || '–';
+  const rwyTxt = (L.length ? '↓ ' + L.join(' ') : '') + (L.length && Dp.length ? '  ' : '') + (Dp.length ? '↑ ' + Dp.join(' ') : '') || '–';
+  if (rwyTxt !== lastRwyTxt) { lastRwyTxt = rwyTxt; $('rwyUse').textContent = rwyTxt; }
   if ($('rwys').classList.contains('open')) renderRunways(now);
   if ($('flights').classList.contains('open')) renderFlights();
   if (selected) { if (!planes.has(selected.id)) select(null); else fillCard(false); }
 }
 function renderRunways(now) {
-  $('rwList').innerHTML = RUNWAYS.map((r, i) => {
+  const html = RUNWAYS.map((r, i) => {
     const tags = r.ends.map(code => (inUse(code, 'arr', now) ? `<span class="use">landen ${code}</span>` : '') + (inUse(code, 'dep', now) ? `<span class="use dep">starten ${code}</span>` : '')).join('');
     return `<div class="rw" data-i="${i}"><b>${r.name}</b>${tags ? `<div style="display:flex;gap:4px">${tags}</div>` : '<span></span>'}<span>${r.ref} · ${(r.len / 1000).toFixed(1).replace('.', ',')} km × ${r.w} m</span></div>`;
   }).join('');
+  if (html !== lastRwHtml) { lastRwHtml = html; $('rwList').innerHTML = html; }
 }
 function renderFlights() {
   const arr = [...planes.values()].filter(o => flightCat(o) === flTab && (o.alpha ?? 1) > 0.3);
   arr.sort((a, b) => flTab === 'gnd' ? b.gs - a.gs : a.altm - b.altm);
-  $('flList').innerHTML = arr.length ? arr.map(o => {
+  const html = arr.length ? arr.map(o => {
     const r = routeOf(o), l = livOf(o.call), cs = r && r.callsign_iata ? r.callsign_iata : o.call;
     const rt = r ? `${(r.origin && (r.origin.municipality || r.origin.iata_code)) || '?'} → ${(r.destination && (r.destination.municipality || r.destination.iata_code)) || '?'}` : (l.name || o.type || '');
     return `<div class="fl" data-id="${o.id}"><div class="sw" style="background:${l.tail}"></div><b>${cs}</b><span class="a">${o.ground ? status(o) : nf(o.ft) + ' ft'}</span><span class="r">${rt}${o.type ? ' · ' + o.type : ''}</span></div>`;
   }).join('') : '<div class="row" style="color:var(--mute)">Geen vluchten in deze lijst</div>';
+  if (html !== lastFlHtml) { lastFlHtml = html; $('flList').innerHTML = html; }
 }
 function fillCard(full) {
   const o = selected; if (!o) return;
@@ -1018,10 +1631,10 @@ function drawCardPlane() {
   cvs.width = 268 * 2; cvs.height = 120 * 2; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cvs.width, cvs.height);
   const sh = shapeFor(o.type); cardView.zoom = Math.min(170 / sh.Sp, 150 / sh.L, 105 / (Math.max(sh.L, sh.Sp) * 0.62)); camTrig(cardView);
   const [, ry] = view(0, 0, (sh.F.r || 1) * 1.6 + (sh.finH || 0) * 0.3, cardView); cardView.y = ry;
-  if (!drawSpritePlane(c, o, 0, 0, 0, -0.85, 1, livOf(o.call), cardView, 1)) drawAircraft(c, o, 0, 0, 0, -0.85, 1, livOf(o.call), cardView, 1, tNow);
+  if (!drawSpritePlane(c, o, 0, 0, 0, -0.85, 1, livOf(o.call), cardView, 1, true)) drawAircraft(c, o, 0, 0, 0, -0.85, 1, livOf(o.call), cardView, 1, tNow);
 }
 function select(o) {
-  selected = o; $('card').hidden = !o; $('side').style.display = o ? 'none' : '';
+  selected = o; wakeNow(); $('card').hidden = !o; $('side').style.display = o ? 'none' : '';
   if (!o) { follow = false; sndStop(); return; }
   sndSync();
   if (o.live) { wantAircraft(o.hex); if (routes.get(o.call) === undefined) { const i = routeQ.indexOf(o.call); if (i > 0) { routeQ.splice(i, 1); routeQ.unshift(o.call); } } }
@@ -1031,12 +1644,14 @@ function select(o) {
 // Het motorgeluid van het aangeklikte toestel, zelf gemaakt met Web Audio (geen geluidsbestanden): een laag
 // gerommel, een ruisend gebrul en een fluitende turbine. Het zwelt rustig aan en dooft weer uit; het wordt luider
 // als het toestel gas geeft voor de start en zachter als het hoger en verder weg is, of als je uitzoomt.
-const snd = { ctx: null, n: null, on: localStorage.getItem('tsSound') !== '0' };
+const snd = { ctx: null, n: null, on: localStorage.getItem('tsSound') !== '0', brownBuf: null, whiteBuf: null };
 function noiseBuffer(ctx, brown) {
+  const key = brown ? 'brownBuf' : 'whiteBuf';
+  if (snd[key]) return snd[key];
   const len = ctx.sampleRate * 3, b = ctx.createBuffer(1, len, ctx.sampleRate), d = b.getChannelData(0);
   let last = 0;
   for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w; }
-  return b;
+  return (snd[key] = b);
 }
 function sndStart() {
   if (!snd.ctx) snd.ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -1085,27 +1700,27 @@ function sndSync() {
 }
 $('cSnd').onclick = () => { snd.on = !snd.on; localStorage.setItem('tsSound', snd.on ? '1' : '0'); sndSync(); };
 $('cX').onclick = () => { select(null); if (tvMode) { $('tv').checked = false; tvMode = false; } };
-$('cF').onclick = () => { follow = !follow; if (follow) camT.zoom = Math.max(cam.zoom, 0.9); fillCard(false); };
-$('tv').onchange = e => { tvMode = e.target.checked; tvNext = 0; if (!tvMode) follow = false; };
-$('lbl').onchange = e => showLabels = e.target.checked;
-$('trl').onchange = e => showTrails = e.target.checked;
+$('cF').onclick = () => { follow = !follow; if (follow) camT.zoom = Math.max(cam.zoom, 0.9); fillCard(false); wakeNow(); };
+$('tv').onchange = e => { tvMode = e.target.checked; tvNext = 0; if (!tvMode) follow = false; wakeNow(); };
+$('lbl').onchange = e => { showLabels = e.target.checked; wakeNow(); };
+$('trl').onchange = e => { showTrails = e.target.checked; wakeNow(); };
 for (const el of document.querySelectorAll('[data-open]')) el.onclick = () => { $('home').style.display = 'none'; $(el.dataset.open).classList.add('open'); drawUI(); };
 for (const el of document.querySelectorAll('[data-close]')) el.onclick = () => { el.parentElement.classList.remove('open'); $('home').style.display = ''; };
 $('flTabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; flTab = b.dataset.t; [...$('flTabs').children].forEach(x => x.classList.toggle('on', x === b)); renderFlights(); };
-$('flList').onclick = e => { const el = e.target.closest('.fl'); if (!el) return; const o = planes.get(el.dataset.id); if (!o) return; select(o); follow = true; camT.zoom = Math.max(cam.zoom, o.ground ? 1.4 : 0.7); };
-$('rwList').onclick = e => { const el = e.target.closest('.rw'); if (!el) return; const r = RUNWAYS[+el.dataset.i]; follow = false; camTrig(); const [rx, ry] = view((r.A.x + r.B.x) / 2, (r.A.y + r.B.y) / 2); camT.x = rx; camT.y = ry; camT.zoom = Math.min(W, H) * 0.85 / r.len; };
+$('flList').onclick = e => { const el = e.target.closest('.fl'); if (!el) return; const o = planes.get(el.dataset.id); if (!o) return; select(o); follow = true; camT.zoom = Math.max(cam.zoom, o.ground ? 1.4 : 0.7); wakeNow(); };
+$('rwList').onclick = e => { const el = e.target.closest('.rw'); if (!el) return; const r = RUNWAYS[+el.dataset.i]; follow = false; camTrig(); const [rx, ry] = view((r.A.x + r.B.x) / 2, (r.A.y + r.B.y) / 2); camT.x = rx; camT.y = ry; camT.zoom = Math.min(W, H) * 0.85 / r.len; wakeNow(); };
 const seg = (id, fn) => $(id).onclick = e => { const b = e.target.closest('button'); if (!b) return; [...$(id).children].forEach(c => c.classList.toggle('on', c === b)); fn(b.dataset.v); };
-seg('light', v => lightMode = v);
-seg('cloudMode', v => { cloudMode = v; buildClouds(); });
-$('rl').onclick = () => camT.rot = (camT.rot ?? cam.rot) - Math.PI / 4;
-$('rr').onclick = () => camT.rot = (camT.rot ?? cam.rot) + Math.PI / 4;
-$('rh').onclick = () => { camT.rot = HOME.rot; cam.tilt = HOME.tilt; follow = false; const t = homeTarget(); camT.x = t.x; camT.y = t.y; camT.zoom = t.zoom; };
+seg('light', v => { lightMode = v; wakeNow(); });
+seg('cloudMode', v => { cloudMode = v; buildClouds(); wakeNow(); });
+$('rl').onclick = () => { camT.rot = (camT.rot ?? cam.rot) - Math.PI / 4; wakeNow(); };
+$('rr').onclick = () => { camT.rot = (camT.rot ?? cam.rot) + Math.PI / 4; wakeNow(); };
+$('rh').onclick = () => { camT.rot = HOME.rot; cam.tilt = HOME.tilt; follow = false; const t = homeTarget(); camT.x = t.x; camT.y = t.y; camT.zoom = t.zoom; wakeNow(); };
 
 // ───────────────────────── bord rechts: aankomsten en vertrekken ─────────────────────────
 const AP = P(52.3086, 4.7639); // Schiphol, voor de geschatte aankomsttijd
 let bTab = 'arr';
 const isAMS = (a) => a && (a.icao_code === 'EHAM' || a.iata_code === 'AMS');
-const hhmm = (ms) => new Date(ms).toLocaleTimeString('nl-NL', { timeZone: 'Europe/Amsterdam', hour: '2-digit', minute: '2-digit' });
+const hhmm = (ms) => TIME_FMT.format(ms);
 function boardRows(kind) {
   const now = Date.now(), rows = [];
   for (const o of planes.values()) {
@@ -1138,12 +1753,13 @@ function boardRows(kind) {
   return rows.sort((a, b) => a.sort - b.sort);
 }
 function renderBoard() {
-  const list = $('bList'); if (!list) return;
-  const rows = boardRows(bTab), keep = list.scrollTop;
-  $('bCity').textContent = bTab === 'arr' ? 'Van' : 'Naar';
-  list.innerHTML = rows.length ? rows.slice(0, 60).map((r) => `<div class="brow" data-id="${r.o.id}"><i style="background:${r.tail}"></i><div><b>${esc(r.flight)}</b><small>${esc(r.type)}</small></div><div class="city">${esc(r.city)}</div><div class="st ${r.cls}">${r.time ? `<em>${esc(r.time)}</em>` : ''}${esc(r.st)}</div></div>`).join('')
+  const board = $('board'), list = $('bList'); if (!board || !list || board.offsetParent === null) return;
+  const rows = boardRows(bTab);
+  const cityTxt = bTab === 'arr' ? 'Van' : 'Naar';
+  if ($('bCity').textContent !== cityTxt) $('bCity').textContent = cityTxt;
+  const html = rows.length ? rows.slice(0, 60).map((r) => `<div class="brow" data-id="${r.o.id}"><i style="background:${r.tail}"></i><div><b>${esc(r.flight)}</b><small>${esc(r.type)}</small></div><div class="city">${esc(r.city)}</div><div class="st ${r.cls}">${r.time ? `<em>${esc(r.time)}</em>` : ''}${esc(r.st)}</div></div>`).join('')
     : `<div class="bempty">${bTab === 'arr' ? 'Nu geen naderende vluchten in beeld.' : 'Nu geen vertrekkende vluchten in beeld.'}</div>`;
-  list.scrollTop = keep;
+  if (html !== lastBoardHtml) { const keep = list.scrollTop; lastBoardHtml = html; list.innerHTML = html; list.scrollTop = keep; }
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 $('bTabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; bTab = b.dataset.t; [...$('bTabs').children].forEach((x) => x.classList.toggle('on', x === b)); $('bList').scrollTop = 0; renderBoard(); };
@@ -1162,15 +1778,17 @@ cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; dragMode = (e.button === 2 || e.shiftKey) ? 'rot' : 'pan'; cv.classList.add('drag');
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.zoom, a: Math.atan2(b.y - a.y, b.x - a.x), r: cam.rot }; }
+  wakeNow();
 });
 cv.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId);
-  if (!p) { hover = pickPlane(e.clientX, e.clientY); cv.style.cursor = hover ? 'pointer' : ''; return; }
+  if (!p) { const h = pickPlane(e.clientX, e.clientY); if (h !== hover) { hover = h; wakeNow(); } cv.style.cursor = hover ? 'pointer' : ''; return; }
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
-  if (ptrs.size === 2 && pinch) { const [a, b] = [...ptrs.values()]; cam.zoom = clamp(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, 0.025, 8); cam.rot = pinch.r + (Math.atan2(b.y - a.y, b.x - a.x) - pinch.a); camT.zoom = camT.rot = null; return; }
+  if (ptrs.size === 2 && pinch) { const [a, b] = [...ptrs.values()]; cam.zoom = clamp(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, 0.025, 8); cam.rot = pinch.r + (Math.atan2(b.y - a.y, b.x - a.x) - pinch.a); camT.zoom = camT.rot = null; wakeNow(); return; }
   if (moved > 4) { follow = false; if (tvMode) { tvMode = false; $('tv').checked = false; } }
   if (dragMode === 'rot') { camT.rot = null; cam.rot += dx * 0.006; cam.tilt = clamp(cam.tilt - dy * 0.003, 0.3, 0.98); }
   else { cam.x -= dx / cam.zoom; cam.y -= dy / cam.zoom; camT.x = camT.y = null; }
+  wakeNow();
 });
 const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) cv.classList.remove('drag'); if (moved < 5 && e.type === 'pointerup') { const o = pickPlane(e.clientX, e.clientY); select(o); if (o && tvMode) { tvMode = false; $('tv').checked = false; } } };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
@@ -1178,7 +1796,7 @@ cv.addEventListener('wheel', e => {
   e.preventDefault(); camT.zoom = null;
   const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), nz = clamp(cam.zoom * f, 0.025, 8);
   if (!follow) { const mx = e.clientX - W / 2, my = e.clientY - H / 2; cam.x += mx / cam.zoom - mx / nz; cam.y += my / cam.zoom - my / nz; }
-  cam.zoom = nz;
+  cam.zoom = nz; wakeNow();
 }, { passive: false });
 function pickPlane(x, y) { let best = null, bd = 20; for (const o of screenPlanes) { const d = Math.hypot(o.sx - x, o.sy - y); if (d < bd) { bd = d; best = o; } } return best; }
 addEventListener('keydown', e => { if (e.key === 'Escape') select(null); });
@@ -1191,7 +1809,7 @@ function homeTarget() {
   return { x: rx - (W > 700 ? 130 : 0) / z, y: ry, zoom: z };
 }
 let touched = false; cv.addEventListener('pointerdown', () => touched = true); cv.addEventListener('wheel', () => touched = true);
-addEventListener('resize', () => { resize(); if (!touched) Object.assign(cam, homeTarget()); });
+addEventListener('resize', () => { resize(); if (!touched) Object.assign(cam, homeTarget()); wakeNow(); });
 resize(); camTrig(); buildClouds(); Object.assign(cam, homeTarget());
 loadWx(); poll(); routeWorker();
-requestAnimationFrame(frame);
+rafId = requestAnimationFrame(frame);

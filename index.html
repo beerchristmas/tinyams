@@ -17,7 +17,7 @@
   .hd button{border:0;background:none;cursor:pointer;color:var(--mute);font-size:14px;padding:0 2px}
   .pill{font-size:10.5px;padding:2px 7px;border-radius:99px;background:#eef0f4;color:var(--mute);white-space:nowrap}
   .pill.live{background:#e3f6ea;color:#16803c}
-  .pill.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#22a355;margin-right:5px;vertical-align:1px;animation:blink 1.6s infinite}
+  .pill.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#22a355;margin-right:5px;vertical-align:1px;animation:blink 1.6s steps(2,end) infinite}
   @keyframes blink{50%{opacity:.25}}
   .intro{margin:3px 13px 9px;color:var(--mute);line-height:1.45}
   .row{display:flex;align-items:center;justify-content:space-between;padding:7px 13px;border-top:1px solid var(--line);gap:8px;cursor:default}
