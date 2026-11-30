@@ -238,7 +238,101 @@ function buildJet(mode, F) {
   const g = new THREE.Group(); g.add(wrap); return g;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Wide-bodies and the 747/A380 come from amvlab's aircraft models (github.com/amvlab/aircraft-models, CC BY 4.0):
+// the A350 for every big twin, the A380 for every quad. Each is one mesh with one painted texture, so here its paint
+// is wiped to white (keeping windows, doors and engine fans), and its triangles are sorted by where they sit on the
+// aircraft: fuselage, roof, fin, wings, engines, gear. That gives the grey wings and the repaint mask.
+const BIG_SRC = { w: '/models/amvlab-A350.glb', q: '/models/amvlab-A380.glb' };
+const BIG = {};
+for (const [fam, url] of Object.entries(BIG_SRC)) BIG[fam] = await new GLTFLoader().loadAsync(url);
+
+function cleanTexture(img) {
+  const W = img.width, H = img.height, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const src = g.getImageData(0, 0, W, H), d = src.data;
+  const b = document.createElement('canvas'); b.width = W; b.height = H; const bg = b.getContext('2d', { willReadFrequently: true });
+  bg.filter = 'blur(9px)'; bg.drawImage(img, 0, 0); const bd = bg.getImageData(0, 0, W, H).data;
+  const lum = (a, k) => a[k] * 0.3 + a[k + 1] * 0.59 + a[k + 2] * 0.11;
+  const mask = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) if (Math.abs(lum(d, i * 4) - lum(bd, i * 4)) > 38) mask[i] = 1;
+  // keep only compact pieces: windows, doors, cockpit, engine fans; not the long edges between paint areas
+  const keep = new Uint8Array(W * H), seen = new Uint8Array(W * H), stack = [], pix = [];
+  for (let i0 = 0; i0 < W * H; i0++) {
+    if (!mask[i0] || seen[i0]) continue;
+    stack.length = 0; pix.length = 0; stack.push(i0); seen[i0] = 1;
+    let x0 = W, x1 = 0, y0 = H, y1 = 0;
+    while (stack.length) {
+      const i = stack.pop(); pix.push(i); const x = i % W, y = (i / W) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (const j of [i + 1, i - 1, i + W, i - W]) if (j >= 0 && j < W * H && mask[j] && !seen[j] && Math.abs((j % W) - x) <= 1) { seen[j] = 1; stack.push(j); }
+    }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (Math.max(w, h) <= 150 && Math.max(w, h) / Math.min(w, h) < 5 && pix.length / (w * h) > 0.3) for (const i of pix) keep[i] = 1;
+  }
+  for (let i = 0; i < W * H; i++) if (!keep[i]) { d[i * 4] = 236; d[i * 4 + 1] = 238; d[i * 4 + 2] = 241; }
+  g.putImageData(src, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+
+const P_BODY = 0, P_ROOF = 1, FINP = 2, WINGP = 3, ENG = 4, GEAR = 5;
+function prepareBig(fam) {
+  const F = FAMILIES[fam], gl = BIG[fam]; let mesh = null;
+  gl.scene.updateMatrixWorld(true); gl.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
+  let geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld); geo = geo.index ? geo.toNonIndexed() : geo;
+  if (mesh.matrixWorld.determinant() < 0) { // a mirrored model: turn its triangles the right way round again
+    for (const at of Object.values(geo.attributes)) { const sz = at.itemSize, A = at.array, tmp = new A.constructor(sz);
+      for (let t = 0; t < at.count; t += 3) { const i1 = (t + 1) * sz, i2 = (t + 2) * sz; tmp.set(A.subarray(i1, i1 + sz)); A.copyWithin(i1, i2, i2 + sz); A.set(tmp, i2); } }
+  }
+  geo.computeBoundingBox(); const bb = geo.boundingBox, len = bb.max.x - bb.min.x, k = F.L / len;
+  // centre, wheels on the ground, nose (+x) to -z, real length
+  geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+  geo.rotateY(Math.PI / 2); geo.scale(k, k, k);
+  const pos = geo.attributes.position, n = pos.count / 3, L = F.L;
+  // the fuselage, measured just behind the cockpit
+  let fx = 0, yT = -1e9, yB = 1e9;
+  for (let i = 0; i < pos.count; i++) { const z = pos.getZ(i); if (z > -0.38 * L && z < -0.28 * L) { fx = Math.max(fx, Math.abs(pos.getX(i))); yT = Math.max(yT, pos.getY(i)); yB = Math.min(yB, pos.getY(i)); } }
+  const cy = (yT + yB) / 2, rx = fx, ry = (yT - yB) / 2, rr = ry;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), nrm = new THREE.Vector3();
+  const cls = new Uint8Array(n);
+  for (let t = 0; t < n; t++) {
+    a.fromBufferAttribute(pos, t * 3); b.fromBufferAttribute(pos, t * 3 + 1); c.fromBufferAttribute(pos, t * 3 + 2);
+    const x = (a.x + b.x + c.x) / 3, y = (a.y + b.y + c.y) / 3, z = (a.z + b.z + c.z) / 3;
+    nrm.subVectors(c, b).cross(b.clone().sub(a)).normalize();
+    const rho = Math.hypot(x / rx, (y - cy) / ry), ax = Math.abs(x);
+    const edge = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
+    let k2 = WINGP;
+    if (y < cy - ry * 1.1 && ax < rx * 2.6) k2 = GEAR;
+    else if (z > 0.18 * L && y > cy + ry * 1.0 && ax < rx * 0.7) k2 = FINP;
+    else if (rho < 1.1 && z > -L / 2 - 1 && z < L / 2 + 1) k2 = y - cy > ry * 0.35 ? P_ROOF : P_BODY;
+    else if (ax > rx * 1.25 && y < cy - ry * 0.3 && Math.abs(nrm.y) < 0.85 && edge < 0.04 * L) k2 = ENG;
+    cls[t] = k2;
+  }
+  // regroup the triangles by part, one material slot each
+  const order = [...Array(n).keys()].sort((p, q) => cls[p] - cls[q]), out = new THREE.BufferGeometry();
+  for (const name of Object.keys(geo.attributes)) {
+    const at = geo.attributes[name], arr = new at.array.constructor(at.array.length), sz = at.itemSize;
+    order.forEach((t, i) => arr.set(at.array.subarray(t * 3 * sz, (t + 1) * 3 * sz), i * 3 * sz));
+    out.setAttribute(name, new THREE.BufferAttribute(arr, sz));
+  }
+  let start = 0; for (let p = 0; p <= GEAR; p++) { let cnt = 0; for (let t = 0; t < n; t++) if (cls[t] === p) cnt++; out.addGroup(start * 3, cnt * 3, p); start += cnt; }
+  const map = cleanTexture(mesh.material.map.image);
+  return { geo: out, map };
+}
+const BIGP = {};
+function buildBig(fam, mode, F) {
+  const P = BIGP[fam] || (BIGP[fam] = prepareBig(fam));
+  let mats;
+  if (mode === 'mask') mats = [0x000000, 0x00ff00, 0xff0000, 0x000000, 0x0000ff, 0x000000].map((color) => new THREE.MeshBasicMaterial({ color }));
+  else {
+    const tex = (hex, rough = 0.55) => new THREE.MeshStandardMaterial({ map: P.map, color: lin(hex), roughness: rough, metalness: 0.05 });
+    mats = [tex(0xffffff), tex(0xffffff), tex(0xffffff), tex(0xbcc2cb, 0.65), tex(0xe2e5e9, 0.45), new THREE.MeshStandardMaterial({ color: lin(0x1d2026), roughness: 0.9 })];
+  }
+  const g = new THREE.Group(); g.add(new THREE.Mesh(P.geo, mats)); return g;
+}
+
 function renderJetFamily(fam) {
+  const build = fam === 'n' ? (mode, F) => buildJet(mode, F) : (mode, F) => buildBig(fam, mode, F);
   const F = FAMILIES[fam], size = Math.max(F.L, F.S), SS = 3;
   const frameW = Math.ceil(size * 1.12 * PX_PER_M / 2) * 2;
   const top = (F.gear + 2 * F.r + F.fin) * Math.cos(CAMERA_ELEVATION * deg) + size * 0.3 + 1;
@@ -260,7 +354,7 @@ function renderJetFamily(fam) {
     const scene = new THREE.Scene();
     const sun = new THREE.DirectionalLight(0xfff0dc, 3.1); sun.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(100);
     scene.add(sun, new THREE.HemisphereLight(0xb9c7dd, 0x5d5349, 0.95));
-    const model = buildJet('base', F); model.rotation.y = -heading * deg; scene.add(model);
+    const model = build('base', F); model.rotation.y = -heading * deg; scene.add(model);
     hi.render(scene, cam);
     const plane = frame(), pc = plane.getContext('2d');
     pc.imageSmoothingQuality = 'high'; pc.filter = 'saturate(0.85) contrast(1.04)'; pc.drawImage(hi.domElement, 0, 0, frameW, frameH); pc.filter = 'none';
@@ -269,13 +363,13 @@ function renderJetFamily(fam) {
     rc.globalCompositeOperation = 'source-in'; rc.fillStyle = 'rgba(32,36,44,.7)'; rc.fillRect(0, 0, frameW, frameH);
     const bg = sheets.base.getContext('2d'); bg.drawImage(rim, ox, oy); bg.drawImage(plane, ox, oy);
     // 2. the repaint mask, same view, one pixel per pixel
-    const mScene = new THREE.Scene(), mm = buildJet('mask', F); mm.rotation.y = -heading * deg; mScene.add(mm);
+    const mScene = new THREE.Scene(), mm = build('mask', F); mm.rotation.y = -heading * deg; mScene.add(mm);
     lo.render(mScene, cam);
     const mc = frame(), mx = mc.getContext('2d', { willReadFrequently: true }); mx.drawImage(lo.domElement, 0, 0);
     const md = mx.getImageData(0, 0, frameW, frameH); for (let k = 0; k < md.data.length; k += 4) md.data[k + 3] = md.data[k + 3] < 128 ? 0 : 255;
     sheets.mask.getContext('2d').putImageData(md, ox, oy);
     // 3. the shadow
-    const sScene = new THREE.Scene(), sm = buildJet('base', F); sm.rotation.y = -heading * deg; sScene.add(shadowOf(sm));
+    const sScene = new THREE.Scene(), sm = build('base', F); sm.rotation.y = -heading * deg; sScene.add(shadowOf(sm));
     lo.render(sScene, cam);
     sheets.shadow.getContext('2d').drawImage(lo.domElement, ox, oy);
   }
@@ -285,7 +379,7 @@ function renderJetFamily(fam) {
 }
 
 window.renderFamily = (fam) => {
-  if (fam === 'n') return renderJetFamily(fam);
+  if (fam === 'n' || BIG_SRC[fam]) return renderJetFamily(fam);
   const F = FAMILIES[fam], size = Math.max(F.L, F.S);
   const frameW = Math.ceil(size * 1.12 * PX_PER_M / 2) * 2;
   const top = (F.gear + 2 * F.r + F.fin) * Math.cos(CAMERA_ELEVATION * deg) + size * 0.3 + 1;

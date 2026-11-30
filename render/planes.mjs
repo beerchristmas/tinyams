@@ -21,7 +21,7 @@ const server = createServer(async (req, res) => {
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const browser = await chromium.launch({ headless: true, args: ['--use-angle=metal', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage();
-page.on('pageerror', (e) => console.error('page error:', e.message));
+page.on('pageerror', (e) => console.error('page error:', e.message)); page.on('console', (m) => console.log('console:', m.text()));
 await page.goto(`http://127.0.0.1:${server.address().port}/render/planes.html?elev=${ELEV}`);
 await page.waitForFunction(() => window.ready, null, { timeout: 60_000 });
 
