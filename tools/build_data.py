@@ -123,7 +123,8 @@ LIGHT = {("txe", None): 0, ("txc", "green"): 1, ("txc", None): 1, ("rwc", "white
 
 
 def main(src, dst):
-    els = json.load(open(src))["elements"]
+    with open(src, encoding="utf-8") as f:
+        els = json.load(f)["elements"]
     D = {k: [] for k in ["land", "water", "wline", "apron", "twy", "runway", "mark", "stand", "hold", "gate",
                           "road", "rail", "bld", "term", "jetb", "tower", "lights", "helipad", "wsock"]}
     for e in els:
@@ -226,7 +227,7 @@ def main(src, dst):
     D["bld"].sort(key=lambda r: r[0])
     D["origin"] = list(ORIGIN)
     D["radius"] = RADIUS
-    with open(dst, "w") as f:
+    with open(dst, "w", encoding="utf-8") as f:
         f.write("/* Data © OpenStreetMap-bijdragers, ODbL – gegenereerd door tools/build_data.py */\nwindow.TS_DATA=")
         json.dump(D, f, separators=(",", ":"))
         f.write(";\n")

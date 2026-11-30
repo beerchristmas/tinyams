@@ -30,9 +30,13 @@ function tint(s, i, tail, eng, body) {
   g.putImageData(px, 0, 0); return c;
 }
 (async () => {
-  const D = new URLSearchParams(location.search).get('dir') || '../planes';
+  const rawDir = new URLSearchParams(location.search).get('dir') || '../planes';
+  const D = /^(?:\.\.\/)?[\w-]+(?:\/[\w-]+)*$/.test(rawDir) ? rawDir : '../planes';
   const idx = await (await fetch(`${D}/index.json`)).json(), S = {};
-  for (const f in idx) S[f] = { ...idx[f], base: await img(`${D}/${f}.webp`), mask: await img(`${D}/${f}-mask.png`), shadow: await img(`${D}/${f}-shadow.webp`) };
+  for (const f in idx) {
+    if (!Object.hasOwn(idx, f) || !/^[\w-]+$/.test(f)) continue;
+    S[f] = { ...idx[f], base: await img(`${D}/${f}.webp`), mask: await img(`${D}/${f}-mask.png`), shadow: await img(`${D}/${f}-shadow.webp`) };
+  }
   const cv = document.getElementById('c'), W = 1800, H = 1250; cv.width = W; cv.height = H; const g = cv.getContext('2d');
   g.fillStyle = '#c2b39a'; g.fillRect(0, 0, W, H);
   g.strokeStyle = 'rgba(80,70,55,.18)'; g.lineWidth = 1; for (let x = -H; x < W; x += 60) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + H * 2, H); g.stroke(); g.beginPath(); g.moveTo(x, H); g.lineTo(x + H * 2, 0); g.stroke(); }

@@ -377,7 +377,11 @@ const TYPES = {
   FA7X: [23.2, 26.2, 'b'], FA8X: [24.5, 26.3, 'b'], F2TH: [20.2, 19.3, 'b'], F900: [20.2, 19.3, 'b'], C56X: [16, 16.5, 'b'], C68A: [19.4, 22, 'b'], C25A: [14.4, 15.5, 'b'], E55P: [15.6, 16.2, 'b'], E35L: [26.3, 21, 'b'], LJ45: [17.7, 14.6, 'b'], PC24: [16.9, 17, 'b'],
   EC35: [10.2, 10.2, 'h'], EC45: [13, 11, 'h'], EC30: [10.8, 10.7, 'h'], A139: [16.7, 13.8, 'h'], AS65: [13.7, 11.9, 'h'], H160: [14, 13.4, 'h'], EC55: [14.3, 12.6, 'h'], R44: [11.7, 10.1, 'h'],
 };
-function typeDims(t) { if (TYPES[t]) return TYPES[t]; if (/^(EC|AS|H1|R4|A1[0-9]|B4|S7)/.test(t || '')) return [12, 11, 'h']; return [37.6, 35.8, 'n']; }
+function typeDims(t) {
+  if (typeof t === 'string' && Object.hasOwn(TYPES, t)) return TYPES[t];
+  if (typeof t === 'string' && /^(EC|AS|H1|R4|A1[0-9]|B4|S7)/.test(t)) return [12, 11, 'h'];
+  return [37.6, 35.8, 'n'];
+}
 const FAM = { // r, sweep, rootLE, rootChord, tipF, stabSpan, engY[], engL, engD, finH
   n: { r: 2, sw: 0.47, le: 0.06, rc: 0.17, tip: 0.28, st: 0.34, ey: [0.36], el: 0.12, ed: 2.1, fh: 0.16 },
   w: { r: 2.9, sw: 0.58, le: 0.09, rc: 0.19, tip: 0.24, st: 0.33, ey: [0.32], el: 0.095, ed: 3.4, fh: 0.15 },
@@ -388,10 +392,12 @@ const FAM = { // r, sweep, rootLE, rootChord, tipF, stabSpan, engY[], engL, engD
   g: { r: 0.6, sw: 0, le: 0.14, rc: 0.15, tip: 0.85, st: 0.33, ey: [], el: 0.1, ed: 0.6, fh: 0.16, nose: 1 },
   h: { r: 0.9, heli: 1, fh: 0.14 },
 };
-const shapeCache = {};
+const shapeCache = new Map();
 function shapeFor(type) {
-  if (shapeCache[type]) return shapeCache[type];
-  const [L, Sp, fam] = typeDims(type), F = FAM[fam], r = F.r * 1.18, hs = Sp / 2, nose = L / 2, tail = -L / 2;
+  const key = typeof type === 'string' ? type : '';
+  const hit = shapeCache.get(key);
+  if (hit) return hit;
+  const [L, Sp, fam] = typeDims(key), F = FAM[fam], r = F.r * 1.18, hs = Sp / 2, nose = L / 2, tail = -L / 2;
   const S_ = { L, Sp, fam, F, wing: new Path2D(), stab: new Path2D(), eng: new Path2D(), intake: new Path2D(), fus: new Path2D(), roof: new Path2D(), cock: new Path2D(), props: [], all: new Path2D() };
   const mirror = (p, pts) => { for (const sgn of [1, -1]) { pts.forEach(([x, y], i) => i ? p.lineTo(x, y * sgn) : p.moveTo(x, y * sgn)); p.closePath(); } };
   if (F.heli) {
@@ -418,7 +424,8 @@ function shapeFor(type) {
     S_.finA = tail + 0.03 * L; S_.finB = tail + (F.rear ? 0.22 : 0.19) * L; S_.finH = F.fh * L;
   }
   for (const k of ['wing', 'stab', 'eng', 'fus']) S_.all.addPath(S_[k]);
-  return (shapeCache[type] = S_);
+  shapeCache.set(key, S_);
+  return S_;
 }
 const LIV = {
   KLM: ['KLM', '#f6f7f9', '#00a1de', '#00a1de', '#00a1de'], KLC: ['KLM Cityhopper', '#f6f7f9', '#00a1de', '#00a1de', '#00a1de'], MPH: ['Martinair Cargo', '#f6f7f9', '#e34234', '#0b4d8c', null],
@@ -444,7 +451,7 @@ const LIV = {
   EXS: ['Jet2', '#f6f7f9', '#d71920', '#d71920', null], SXS: ['SunExpress', '#f6f7f9', '#f6a800', '#f6a800', null], EWG: ['Eurowings', '#f6f7f9', '#a3195b', '#a3195b', null], LGL: ['Luxair', '#f6f7f9', '#4fb1e3', '#4fb1e3', null],
   SYP: ['', '#f6f7f9', '#58606c', '#b8bec6', null], NJE: ['NetJets', '#f6f7f9', '#2a2a2a', '#d0d4da', null],
 };
-const livOf = cs => { const l = LIV[(cs || '').slice(0, 3)]; return l ? { name: l[0], short: (l[0].split(' ')[0] || '').toUpperCase(), body: l[1], tail: l[2], eng: l[3], roof: l[4] } : { name: '', short: '', body: '#f2f4f6', tail: '#8a93a6', eng: '#b9bfc7', roof: null }; };
+const livOf = cs => { const k = typeof cs === 'string' ? cs.slice(0, 3) : ''; const l = Object.hasOwn(LIV, k) ? LIV[k] : null; return l ? { name: l[0], short: (l[0].split(' ')[0] || '').toUpperCase(), body: l[1], tail: l[2], eng: l[3], roof: l[4] } : { name: '', short: '', body: '#f2f4f6', tail: '#8a93a6', eng: '#b9bfc7', roof: null }; };
 
 function drawAircraft(c, o, x, y, z, hdg, k, liv, v = cam, alpha = 1, t = 0) {
   const sh = shapeFor(o.type), F = sh.F, r = F.r * k;
@@ -509,29 +516,51 @@ const L0 = sh => sh.L * 0.18;
 
 // live data
 // Waar de live data vandaan komt: lokaal van server.py, op de website van de Cloudflare Worker (zie worker/).
-const API = window.TINY_API || '';
+const API = typeof window.TINY_API === 'string'
+  ? window.TINY_API
+  : (location.hostname.endsWith('.github.io') ? 'https://tinyams-api.tinyschiphol.workers.dev/' : '');
+const HEX_RE = /^[0-9a-f]{6}$/;
+const PHOTO_HOSTS = ['airport-data.com', 'jetphotos.com', 'plnspttrs.net', 'planespotters.net'];
+function safePhotoUrl(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return null;
+    const h = u.hostname.toLowerCase();
+    return PHOTO_HOSTS.some(d => h === d || h.endsWith('.' + d)) ? u.href : null;
+  } catch { return null; }
+}
 const planes = new Map();
 let mode = 'init', liveFails = 0, liveSrc = null;
 function ingest(list) {
+  if (!Array.isArray(list)) return;
   const now = performance.now();
   for (const a of list) {
-    if (a.lat == null || a.lon == null) continue;
-    const ground = a.alt_baro === 'ground' || (typeof a.alt_baro === 'number' && a.alt_baro < 30 && (a.gs || 0) < 80);
-    const ft = ground ? 0 : (typeof a.alt_baro === 'number' ? a.alt_baro : (a.alt_geom || 0));
+    if (!a || typeof a !== 'object') continue;
+    const hex = typeof a.hex === 'string' ? a.hex.trim().toLowerCase() : '';
+    if (!HEX_RE.test(hex)) continue;
+    if (typeof a.lat !== 'number' || typeof a.lon !== 'number' || !Number.isFinite(a.lat) || !Number.isFinite(a.lon)) continue;
+    const gs = typeof a.gs === 'number' && Number.isFinite(a.gs) ? a.gs : 0;
+    const ground = a.alt_baro === 'ground' || (typeof a.alt_baro === 'number' && a.alt_baro < 30 && gs < 80);
+    const ft = ground ? 0 : (typeof a.alt_baro === 'number' ? a.alt_baro : (typeof a.alt_geom === 'number' ? a.alt_geom : 0));
     if (ft > 18000) continue;
-    const p = P(a.lat, a.lon), id = a.hex;
+    const p = P(a.lat, a.lon), id = hex;
     let o = planes.get(id);
     const trk = (a.track ?? a.true_heading ?? a.mag_heading ?? (o ? o.trk / rad : 0)) * rad;
     if (!o) { o = { id, live: true, x: p.x, y: p.y, altm: Math.max(0, ft * 0.3048), hdg: trk, trail: [] }; planes.set(id, o); }
+    const flight = typeof a.flight === 'string' ? a.flight.replace(/@/g, '').trim() : '';
+    const reg = typeof a.r === 'string' ? a.r : '';
+    const type = typeof a.t === 'string' ? a.t : '';
+    const cat = typeof a.category === 'string' ? a.category : '';
     Object.assign(o, {
-      bx: p.x, by: p.y, bz: Math.max(0, ft * 0.3048), bt: now - (a.seen_pos || 0) * 1000, trk, gsms: (a.gs || 0) * 0.5144, vr: (a.baro_rate ?? a.geom_rate ?? 0) * 0.00508,
-      call: (a.flight || '').replace(/@/g, '').trim() || a.r || a.hex.toUpperCase(), type: a.t || '', reg: a.r || '', desc: a.desc || '', year: a.year || '', owner: a.ownOp || '',
-      ground, ft, gs: a.gs || 0, vs: a.baro_rate ?? a.geom_rate ?? 0, seen: now, seenAgo: a.seen || 0, hex: a.hex, squawk: a.squawk || '', lat: a.lat, lon: a.lon,
+      bx: p.x, by: p.y, bz: Math.max(0, ft * 0.3048), bt: now - (a.seen_pos || 0) * 1000, trk, gsms: gs * 0.5144, vr: (a.baro_rate ?? a.geom_rate ?? 0) * 0.00508,
+      call: flight || reg || hex.toUpperCase(), type, reg, desc: typeof a.desc === 'string' ? a.desc : '', year: a.year != null ? String(a.year) : '', owner: typeof a.ownOp === 'string' ? a.ownOp : '',
+      ground, ft, gs, vs: a.baro_rate ?? a.geom_rate ?? 0, seen: now, seenAgo: a.seen || 0, hex, squawk: a.squawk != null ? String(a.squawk) : '', lat: a.lat, lon: a.lon,
       parked: !!a.parked,
       // Dienstvoertuigen op het platform (follow-me, bevoorrading, ambulance) zenden ook ADS-B uit: categorie C1/C2.
-      vehicle: /^C/.test(a.category || '') || ['GND', 'EMER', 'SERV', 'TWR'].includes(a.t), emer: a.category === 'C1' || a.t === 'EMER',
+      vehicle: /^C/.test(cat) || ['GND', 'EMER', 'SERV', 'TWR'].includes(type), emer: cat === 'C1' || type === 'EMER',
     });
-    if (!o.vehicle && (o.parked || (ground && (a.gs || 0) < 3))) snapToStand(o);
+    if (!o.vehicle && (o.parked || (ground && gs < 3))) snapToStand(o);
   }
   for (const [id, o] of planes) if (o.live && now - o.seen > 30000) planes.delete(id);
 }
@@ -578,7 +607,7 @@ async function routeWorker() {
   setTimeout(routeWorker, cs ? 450 : 1000);
 }
 const acInfo = new Map();
-async function wantAircraft(hex) { if (!hex || acInfo.has(hex)) return; acInfo.set(hex, undefined); try { const j = await (await fetch(API + 'api/aircraft?hex=' + hex)).json(); acInfo.set(hex, j && j.aircraft ? j.aircraft : null); } catch (e) { acInfo.set(hex, null); } if (selected && selected.hex === hex) fillCard(true); }
+async function wantAircraft(hex) { if (typeof hex !== 'string' || !HEX_RE.test(hex) || acInfo.has(hex)) return; acInfo.set(hex, undefined); try { const r = await fetch(API + 'api/aircraft?hex=' + encodeURIComponent(hex)); const j = r.ok ? await r.json() : null; acInfo.set(hex, j && j.aircraft ? j.aircraft : null); } catch (e) { acInfo.set(hex, null); } if (selected && selected.hex === hex) fillCard(true); }
 
 // simulatie (zonder server)
 let simT = 0, simNext = 0, simN = 0;
@@ -680,6 +709,7 @@ const fog = document.createElement('canvas'), fc = fog.getContext('2d');
 async function loadWx() {
   try {
     const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=52.31&longitude=4.76&current=temperature_2m,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation,weather_code,visibility&wind_speed_unit=kn&timezone=Europe%2FAmsterdam');
+    if (!r.ok) throw new Error(r.status);
     WX = (await r.json()).current;
     $('wx').textContent = `${Math.round(WX.temperature_2m)}° · ${wxDesc(WX.weather_code)} · ${String(Math.round(WX.wind_direction_10m)).padStart(3, '0')}°/${Math.round(WX.wind_speed_10m)} kt`;
   } catch (e) { $('wx').textContent = 'niet beschikbaar'; }
@@ -977,17 +1007,20 @@ function drawUI() {
 }
 function renderRunways(now) {
   $('rwList').innerHTML = RUNWAYS.map((r, i) => {
-    const tags = r.ends.map(code => (inUse(code, 'arr', now) ? `<span class="use">landen ${code}</span>` : '') + (inUse(code, 'dep', now) ? `<span class="use dep">starten ${code}</span>` : '')).join('');
-    return `<div class="rw" data-i="${i}"><b>${r.name}</b>${tags ? `<div style="display:flex;gap:4px">${tags}</div>` : '<span></span>'}<span>${r.ref} · ${(r.len / 1000).toFixed(1).replace('.', ',')} km × ${r.w} m</span></div>`;
+    const tags = r.ends.map(code => (inUse(code, 'arr', now) ? `<span class="use">landen ${esc(code)}</span>` : '') + (inUse(code, 'dep', now) ? `<span class="use dep">starten ${esc(code)}</span>` : '')).join('');
+    return `<div class="rw" data-i="${i}"><b>${esc(r.name)}</b>${tags ? `<div style="display:flex;gap:4px">${tags}</div>` : '<span></span>'}<span>${esc(r.ref)} · ${(r.len / 1000).toFixed(1).replace('.', ',')} km × ${esc(r.w)} m</span></div>`;
   }).join('');
 }
+// Text from outside (ADS-B feeds, adsbdb, hexdb) goes into innerHTML only through esc(), so it can never become HTML.
+// A function declaration (not const) so it is usable everywhere, also before this line has run.
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function renderFlights() {
   const arr = [...planes.values()].filter(o => flightCat(o) === flTab && (o.alpha ?? 1) > 0.3);
   arr.sort((a, b) => flTab === 'gnd' ? b.gs - a.gs : a.altm - b.altm);
   $('flList').innerHTML = arr.length ? arr.map(o => {
     const r = routeOf(o), l = livOf(o.call), cs = r && r.callsign_iata ? r.callsign_iata : o.call;
     const rt = r ? `${(r.origin && (r.origin.municipality || r.origin.iata_code)) || '?'} → ${(r.destination && (r.destination.municipality || r.destination.iata_code)) || '?'}` : (l.name || o.type || '');
-    return `<div class="fl" data-id="${o.id}"><div class="sw" style="background:${l.tail}"></div><b>${cs}</b><span class="a">${o.ground ? status(o) : nf(o.ft) + ' ft'}</span><span class="r">${rt}${o.type ? ' · ' + o.type : ''}</span></div>`;
+    return `<div class="fl" data-id="${esc(o.id)}"><div class="sw" style="background:${l.tail}"></div><b>${esc(cs)}</b><span class="a">${esc(o.ground ? status(o) : nf(o.ft) + ' ft')}</span><span class="r">${esc(rt)}${o.type ? ' · ' + esc(o.type) : ''}</span></div>`;
   }).join('') : '<div class="row" style="color:var(--mute)">Geen vluchten in deze lijst</div>';
 }
 function fillCard(full) {
@@ -1003,9 +1036,9 @@ function fillCard(full) {
   $('cOw').textContent = titleCase(o.owner || (info && info.registered_owner) || '') || '–';
   if (r) { $('cO').textContent = r.origin ? r.origin.iata_code : '···'; $('cOn').textContent = r.origin ? (r.origin.municipality || r.origin.name) : ''; $('cD').textContent = r.destination ? r.destination.iata_code : '···'; $('cDn').textContent = r.destination ? (r.destination.municipality || r.destination.name) : ''; }
   else { $('cO').textContent = $('cD').textContent = '···'; $('cOn').textContent = $('cDn').textContent = routes.has(o.call) && routes.get(o.call) === null ? 'route onbekend' : ''; }
-  const ph = info && (info.url_photo_thumbnail || info.url_photo);
+  const ph = safePhotoUrl(info && (info.url_photo_thumbnail || info.url_photo));
   $('cPh').hidden = !ph; if (ph && $('cImg').src !== ph) { $('cImg').src = ph; $('cPc').textContent = 'Foto: airport-data.com'; }
-  const a = $('cLink'); if (o.live) { a.style.display = ''; a.href = 'https://globe.adsb.fi/?icao=' + o.hex; } else a.style.display = 'none';
+  const a = $('cLink'); if (o.live && typeof o.hex === 'string' && HEX_RE.test(o.hex)) { a.style.display = ''; a.href = 'https://globe.adsb.fi/?icao=' + encodeURIComponent(o.hex); } else a.style.display = 'none';
   $('cF').classList.toggle('on', follow); $('cF').textContent = follow ? 'Volgt' : 'Volgen';
   const ago = Math.round((performance.now() - o.seen) / 1000 + (o.seenAgo || 0));
   const agoTxt = ago < 90 ? `${ago} s` : ago < 5400 ? `${Math.round(ago / 60)} min` : `${Math.round(ago / 3600)} uur`;
@@ -1141,11 +1174,10 @@ function renderBoard() {
   const list = $('bList'); if (!list) return;
   const rows = boardRows(bTab), keep = list.scrollTop;
   $('bCity').textContent = bTab === 'arr' ? 'Van' : 'Naar';
-  list.innerHTML = rows.length ? rows.slice(0, 60).map((r) => `<div class="brow" data-id="${r.o.id}"><i style="background:${r.tail}"></i><div><b>${esc(r.flight)}</b><small>${esc(r.type)}</small></div><div class="city">${esc(r.city)}</div><div class="st ${r.cls}">${r.time ? `<em>${esc(r.time)}</em>` : ''}${esc(r.st)}</div></div>`).join('')
+  list.innerHTML = rows.length ? rows.slice(0, 60).map((r) => `<div class="brow" data-id="${esc(r.o.id)}"><i style="background:${r.tail}"></i><div><b>${esc(r.flight)}</b><small>${esc(r.type)}</small></div><div class="city">${esc(r.city)}</div><div class="st ${r.cls}">${r.time ? `<em>${esc(r.time)}</em>` : ''}${esc(r.st)}</div></div>`).join('')
     : `<div class="bempty">${bTab === 'arr' ? 'Nu geen naderende vluchten in beeld.' : 'Nu geen vertrekkende vluchten in beeld.'}</div>`;
   list.scrollTop = keep;
 }
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 $('bTabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; bTab = b.dataset.t; [...$('bTabs').children].forEach((x) => x.classList.toggle('on', x === b)); $('bList').scrollTop = 0; renderBoard(); };
 $('bList').onclick = (e) => { const el = e.target.closest('.brow'); if (!el) return; const o = planes.get(el.dataset.id); if (!o) return; select(o); follow = true; camT.zoom = Math.max(cam.zoom, o.ground ? 1.6 : 0.7); };
 

@@ -1,15 +1,18 @@
 // Take a picture of render/preview.html: every aircraft family in airline colours.  node render/preview.mjs [out.png]
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp' };
 const server = createServer(async (req, res) => {
-  const path = join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
-  if (!path.startsWith(ROOT)) return res.writeHead(403).end();
-  let body; try { body = await readFile(path); } catch { return res.writeHead(404).end(); } res.writeHead(200, { 'content-type': TYPES[extname(path)] || 'application/octet-stream' }).end(body);
+  let decoded;
+  try { decoded = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { return res.writeHead(400).end(); }
+  if (decoded.includes('\0')) return res.writeHead(400).end();
+  const filePath = resolve(ROOT, '.' + decoded);
+  if (filePath !== ROOT && !filePath.startsWith(ROOT + sep)) return res.writeHead(403).end();
+  let body; try { body = await readFile(filePath); } catch { return res.writeHead(404).end(); } res.writeHead(200, { 'content-type': TYPES[extname(filePath)] || 'application/octet-stream' }).end(body);
 });
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const browser = await chromium.launch({ headless: true });
