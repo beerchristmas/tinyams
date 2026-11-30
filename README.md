@@ -1,44 +1,57 @@
 # Tiny Schiphol
 
-Amsterdam Airport Schiphol as a small isometric pixel-art model, with every plane live where it really is.
+A small, living model of Amsterdam Airport Schiphol: every aircraft live where it really is, in a cloud-framed
+miniature of the airport built from open data. Inspired by [Tiny SFO](https://tinysfo.com) (not affiliated).
 
-The map is rendered procedurally from Dutch open data: buildings with their roof shapes from the 3D BAG, the ground
-from the BGT, trees and terrain from the AHN and an aerial photo from PDOK. On top of it a live layer shows the
-aircraft around Schiphol from ADS-B, drawn as little 3D models in the same camera, sunlight and ink outline as the map,
-in their airline's colours. Click a plane for its route, aircraft model, registration and age; the panel lists arriving,
-departing and taxiing flights and works out which runways are in use from the traffic itself.
+![Aircraft at the gates](docs/gates.jpg)
 
-## Built on Isometric Helenaveen
+**Live demo:** https://beerchristmas.github.io/tinyams/ (simulated traffic; run the server below for live flights)
 
-The map pipeline and viewer are the work of [@jankeesvw](https://x.com/jankeesvw):
-[Isometric Helenaveen](https://jankeesvw.github.io/isometric-helenaveen/)
-([code](https://github.com/jankeesvw/isometric-helenaveen)), who invites people to use it for their own place.
-Tiny Schiphol changes the area, the places and the tour, and adds the live aircraft layer:
+## What's in it
 
-- `scripts/config.py` – the area: all six runways, 7.5 × 9 km, rendered at 2 px/m from one direction
-- `scripts/landmarks.py` – runways, terminal, tower and other places at Schiphol
-- `render/planes.js`, `render/planes.mjs` – procedural 3D aircraft per family (narrow-body, wide-body, four-engined,
-  regional jet, turboprop, business jet, light aircraft, helicopter), rendered from 32 headings into sprite sheets with
-  a repaint mask for airline colours and a sun-cast shadow
-- `viewer/live.js` – the live layer: positions, altitude, shadows, lights, trails, the flight list and the plane card
-- `server.py` – serves `site/` and passes on the live data that browsers may not fetch directly
+- The whole airport from OpenStreetMap: runways with their markings, taxiways, aprons, stands with lead-in lines, the
+  terminal and piers, ~31,000 buildings with their heights, and the 10,000 real airfield lights (on at night)
+- Live aircraft from ADS-B, drawn as 3D models in their airline's colours, at their real size per type, with shadows,
+  lights and trails; ground vehicles as little service vans
+- Parked aircraft stay on their stand after switching off their transponder (the server remembers them for 18 hours)
+- 3D jet bridges at the piers
+- A live arrivals and departures board, with estimated landing times and the runway in use
+- Click a plane for its route, aircraft model, registration, age and a photo
+- Real weather (clouds, rain, wind) and day/night for Amsterdam; a hole in the clouds frames the airport
 
-## Build and run
+![Arrivals board](docs/bord.jpg)
 
-Needs Python 3 with [uv](https://docs.astral.sh/uv/), Node.js and [libvips](https://www.libvips.org/) (`brew install vips`).
+## Run it
+
+You need Python 3. No other dependencies.
 
 ```bash
-./build.sh            # fetch the data, render the map and the plane sprites, cut the tiles into site/
-python3 server.py     # http://localhost:8000
+python3 server.py      # then open http://localhost:8000
 ```
 
-The plane positions come from a small server because the ADS-B sources don't allow browsers to fetch them directly.
-Opened from a static host without that server, the map shows simulated traffic instead (or set `window.TS_API` to a
-proxy that serves the same `/planes`, `/route` and `/aircraft` endpoints).
+The small server serves the page and passes on the live data that browsers aren't allowed to fetch directly
+(aircraft from [adsb.fi](https://adsb.fi) / [adsb.lol](https://adsb.lol), routes and aircraft details from
+[adsbdb](https://www.adsbdb.com)). Opened without it, the page shows simulated traffic.
 
-## Data
+## How it's built
 
-3D BAG (TU Delft, 3DGI, CC BY 4.0), BGT (CC0), AHN (CC0), BAG addresses and the aerial photo (Beeldmateriaal
-Nederland, CC BY 4.0), all via [PDOK](https://www.pdok.nl). OpenStreetMap (ODbL). Aircraft positions from
-[adsb.fi](https://adsb.fi) and [adsb.lol](https://adsb.lol); routes, aircraft details and photos from
-[adsbdb](https://www.adsbdb.com) / airport-data.com. Inspired by [Tiny SFO](https://tinysfo.com).
+| File | What |
+| --- | --- |
+| `index.html` | the page and its panels |
+| `app.js` | the renderer: map, clouds, aircraft, lights, the live data, the board and the plane card |
+| `data.js` | the map data, generated from OpenStreetMap by `tools/build_data.py` |
+| `planes/` | aircraft sprite sheets: 8 families × 32 headings, with a colour mask and a shadow |
+| `render/planes.js` | the procedural 3D aircraft (three.js) those sprites are rendered from |
+| `server.py` | static server + live data proxy + parked-aircraft memory |
+
+Regenerate the aircraft sprites (needs Node.js): `npm install && npx playwright install chromium && node render/planes.mjs --elev 40 --out planes`
+
+## Help make it better
+
+Contributions are very welcome, see [CONTRIBUTING.md](CONTRIBUTING.md) and the open issues.
+
+## Credits and licence
+
+Code: MIT (see [LICENSE](LICENSE)). Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
+(ODbL). Weather: [Open-Meteo](https://open-meteo.com). Aircraft positions, routes and photos belong to their sources
+above.
