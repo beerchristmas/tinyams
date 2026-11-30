@@ -4,8 +4,11 @@
 //   /api/route?cs=KLM592   the route for a callsign (adsbdb, hexdb.io as backup)
 //   /api/aircraft?hex=...  aircraft details and photo (adsbdb)
 // Responses are cached with the Cache API, so many visitors share one upstream request.
+// Parked aircraft: a scheduled run every two minutes (see wrangler.toml) watches who comes to a stop at Schiphol and
+// keeps them in Workers KV (binding PARKED), so the gates are full even when nobody has been looking.
 
-const SOURCES = ['https://opendata.adsb.fi/api/v2/lat/52.31/lon/4.76/dist/25', 'https://api.adsb.lol/v2/point/52.31/4.76/25'];
+// adsb.lol first: adsb.fi refuses most requests that come through Cloudflare.
+const SOURCES = ['https://api.adsb.lol/v2/point/52.31/4.76/25', 'https://opendata.adsb.fi/api/v2/lat/52.31/lon/4.76/dist/25'];
 const AIRPORT = [52.283, 52.367, 4.7, 4.805];
 const PARK_HOURS = 18;
 const UA = { 'User-Agent': 'tiny-schiphol/1.0 (+https://github.com/beerchristmas/tinyams)' };
@@ -34,9 +37,8 @@ async function cached(name, ttl, make) {
 
 // Parked aircraft: most switch their transponder off at the gate. Remember every aircraft that came to a stop at
 // Schiphol (for PARK_HOURS) until it moves again, and keep one per stand.
-async function updateParked(ac) {
-  const cache = caches.default, hit = await cache.match(key('parked'));
-  const parked = hit ? await hit.json() : {}, now = Date.now() / 1000;
+function updateParked(parked, ac) {
+  const now = Date.now() / 1000;
   for (const a of ac) {
     const { hex, lat, lon } = a; if (!hex || lat == null || lon == null) continue;
     const alt = a.alt_baro, gs = a.gs || 0;
@@ -46,29 +48,35 @@ async function updateParked(ac) {
       const keep = {}; for (const k of ['hex', 'flight', 'r', 't', 'desc', 'year', 'ownOp', 'lat', 'lon', 'track', 'true_heading']) keep[k] = a[k] ?? null;
       keep.flight = (keep.flight || '').replace(/@/g, '').trim() || parked[hex]?.flight || null;
       parked[hex] = { ...keep, since: parked[hex]?.since ?? now, last: now };
+      // one aircraft per stand: an older one on (nearly) the same spot has left without us seeing it taxi
       for (const [h, p] of Object.entries(parked)) if (h !== hex && ((p.lat - lat) * 111320) ** 2 + ((p.lon - lon) * 68000) ** 2 < 35 ** 2) delete parked[h];
     } else delete parked[hex];
   }
   for (const [h, p] of Object.entries(parked)) if (now - p.last > PARK_HOURS * 3600) delete parked[h];
-  await cache.put(key('parked'), new Response(JSON.stringify(parked), { headers: { 'Cache-Control': `max-age=${PARK_HOURS * 3600}` } }));
   return parked;
 }
 
-async function planes() {
-  const cache = caches.default, hit = await cache.match(key('planes'));
-  if (hit) return hit.text();
+async function fetchADSB() {
   const errors = [];
   for (const url of SOURCES) {
-    try {
-      const data = (await getJSON(url)) || {}, ac = data.aircraft || data.ac || [];
-      const parked = await updateParked(ac), live = new Set(ac.map((a) => a.hex)), now = Date.now() / 1000;
-      const quiet = Object.values(parked).filter((p) => !live.has(p.hex))
-        .map((p) => ({ ...p, alt_baro: 'ground', gs: 0, parked: true, seen: Math.round(now - p.last), seen_pos: 0 }));
-      const body = JSON.stringify({ ac: ac.concat(quiet), src: new URL(url).host, t: now });
-      await cache.put(key('planes'), new Response(body, { headers: { 'Cache-Control': 'max-age=3' } }));
-      await cache.put(key('planes-last'), new Response(body, { headers: { 'Cache-Control': 'max-age=120' } })); // for hiccups
-      return body;
-    } catch (e) { errors.push(String(e.message || e)); }
+    try { const d = (await getJSON(url)) || {}; return { ac: d.aircraft || d.ac || [], src: new URL(url).host }; } catch (e) { errors.push(String(e.message || e)); }
+  }
+  return { ac: null, errors };
+}
+
+async function planes(env) {
+  const cache = caches.default, hit = await cache.match(key('planes'));
+  if (hit) return hit.text();
+  const { ac, src, errors } = await fetchADSB();
+  if (ac) {
+    const parked = env.PARKED ? (await env.PARKED.get('parked', { type: 'json', cacheTtl: 60 })) || {} : {};
+    const live = new Set(ac.map((a) => a.hex)), now = Date.now() / 1000;
+    const quiet = Object.values(parked).filter((p) => !live.has(p.hex) && now - p.last < PARK_HOURS * 3600)
+      .map((p) => ({ ...p, alt_baro: 'ground', gs: 0, parked: true, seen: Math.round(now - p.last), seen_pos: 0 }));
+    const body = JSON.stringify({ ac: ac.concat(quiet), src, t: now });
+    await cache.put(key('planes'), new Response(body, { headers: { 'Cache-Control': 'max-age=3' } }));
+    await cache.put(key('planes-last'), new Response(body, { headers: { 'Cache-Control': 'max-age=120' } })); // for hiccups
+    return body;
   }
   // Both sources hiccuped: hand out the last good answer (up to two minutes old) rather than nothing.
   const last = await cache.match(key('planes-last'));
@@ -104,10 +112,17 @@ async function aircraft(hex) {
 }
 
 export default {
-  async fetch(request) {
+  // every two minutes: remember who is parked (KV allows 1000 writes a day on the free plan; this is 720)
+  async scheduled(event, env) {
+    if (!env.PARKED) return;
+    const { ac } = await fetchADSB(); if (!ac) return;
+    const parked = (await env.PARKED.get('parked', { type: 'json' })) || {};
+    await env.PARKED.put('parked', JSON.stringify(updateParked(parked, ac)));
+  },
+  async fetch(request, env) {
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
     const u = new URL(request.url);
-    if (u.pathname === '/api/planes') return json(await planes(), 2);
+    if (u.pathname === '/api/planes') return json(await planes(env), 2);
     if (u.pathname === '/api/route') {
       const cs = (u.searchParams.get('cs') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
       return json(cs ? await route(cs) : 'null', 3600);
