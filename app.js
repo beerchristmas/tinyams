@@ -559,7 +559,12 @@ function updateLive(o, dt, now) {
   o.x = lerp(o.x, px, k); o.y = lerp(o.y, py, k); o.altm = lerp(o.altm, pz, k);
   if (mv || !o.ground) o.hdg += (((o.trk - o.hdg + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * k;
 }
+// Op de website loopt elke vraag via de Cloudflare Worker (gratis tot 100.000 per dag): elke 6 s is genoeg, want
+// tussendoor rekenen we de positie zelf door. Een verborgen tabblad vraagt niets.
+let pollTimer = 0;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { clearTimeout(pollTimer); poll(); } });
 async function poll() {
+  if (document.hidden) return; // komt terug via visibilitychange
   try {
     const r = await fetch(API + 'api/planes', { cache: 'no-store' }); if (!r.ok) throw 0;
     const j = await r.json(); if (!j.src) throw 0;
@@ -567,7 +572,7 @@ async function poll() {
     if (mode !== 'live') { for (const [id, o] of planes) if (!o.live) planes.delete(id); mode = 'live'; }
     ingest(j.ac || []);
   } catch (e) { if (++liveFails >= (mode === 'live' ? 20 : 4) && mode !== 'sim') { mode = 'sim'; for (const [id, o] of planes) if (o.live) planes.delete(id); seedSim(); } } // eenmaal live: een hapering overbruggen
-  setTimeout(poll, mode === 'sim' ? 30000 : 3000);
+  clearTimeout(pollTimer); pollTimer = setTimeout(poll, mode === 'sim' ? 30000 : API ? 6000 : 3000);
 }
 // routes (adsbdb via server), langzaam op de achtergrond
 const routes = new Map(), routeQ = [];
