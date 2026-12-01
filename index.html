@@ -2,8 +2,8 @@
 <html lang="nl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tiny Schiphol</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tinyhol – Schiphol in het klein, live</title>
 <style>
   :root{--ink:#1c2130;--mute:#737a89;--line:#eceef2;--accent:#1d9ad6}
   *{box-sizing:border-box}
@@ -13,12 +13,16 @@
   .side{position:fixed;left:12px;top:12px;width:268px;display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 24px)}
   .box{background:rgba(255,255,255,.97);border-radius:10px;box-shadow:0 2px 14px rgba(0,0,0,.16);font-size:12.5px;overflow:hidden}
   .hd{display:flex;align-items:center;gap:8px;padding:11px 13px 3px}
-  .hd b{font-size:14px;flex:1}
+  .hd b{font-size:14px;flex:1;display:flex}
+  .logo{display:block;width:auto}
   .hd button{border:0;background:none;cursor:pointer;color:var(--mute);font-size:14px;padding:0 2px}
   .pill{font-size:10.5px;padding:2px 7px;border-radius:99px;background:#eef0f4;color:var(--mute);white-space:nowrap}
   .pill.live{background:#e3f6ea;color:#16803c}
   .pill.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#22a355;margin-right:5px;vertical-align:1px;animation:blink 1.6s infinite}
   @keyframes blink{50%{opacity:.25}}
+  .ylm{display:flex;align-items:baseline;justify-content:center;gap:8px;padding:9px 12px;text-decoration:none;color:#1a1a1a}
+  .ylm small{font-size:10px;letter-spacing:.14em;color:var(--mute)}
+  .ylm span{font-size:16px;font-weight:800;letter-spacing:-.02em}
   .intro{margin:3px 13px 9px;color:var(--mute);line-height:1.45}
   .row{display:flex;align-items:center;justify-content:space-between;padding:7px 13px;border-top:1px solid var(--line);gap:8px;cursor:default}
   .row.nav{cursor:pointer}.row.nav:hover{background:#f5f6f8}
@@ -100,7 +104,9 @@
     #home .hd{cursor:pointer;padding-bottom:11px}
     #home .hd::after{content:'\203A';color:var(--mute);font-size:18px;line-height:1;transform:rotate(90deg);transition:transform .2s}
     .side.open #home .hd::after{transform:rotate(-90deg)}
-    .side:not(.open) #home>:not(.hd){display:none}}
+    .side:not(.open) #home>:not(.hd){display:none}
+    /* Yelmair-kaartje: vast onderaan het scherm */
+    .ylm{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom))}}
 </style>
 </head>
 <body>
@@ -109,7 +115,7 @@
 <div class="side" id="side">
   <div class="box">
     <div id="home">
-      <div class="hd"><b>Tiny Schiphol</b><span id="live" class="pill">laden…</span></div>
+      <div class="hd"><b><svg class="logo" viewBox="18 14 244 92" height="27" role="img" aria-label="tinyhol"><text x="20" y="88" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="800" font-size="80" letter-spacing="-2" fill="#111">t<tspan>ı</tspan>nyhol</text><circle cx="55.5" cy="29" r="9" fill="none" stroke="#ff6c00" stroke-width="5"/></svg></b><span id="live" class="pill">laden…</span></div>
       <p class="intro">Een klein, levend model van Schiphol. Vliegtuigen, routes, weer en dag/nacht zijn live. Klik op een toestel.</p>
       <div class="row nav" data-open="flights"><span>Vluchten</span><span class="v" id="nFl">–</span></div>
       <div class="row nav" data-open="rwys"><span>Banen</span><span class="v" id="rwyUse">–</span></div>
@@ -150,6 +156,10 @@
       <a class="row nav" style="text-decoration:none;color:var(--accent)" href="https://www.liveatc.net/search/?icao=EHAM" target="_blank" rel="noopener"><span>Luister naar Schiphol ATC</span><span class="v"></span></a>
     </div>
   </div>
+  <a class="box ylm" href="https://yelmair.com/?utm_source=tinyschiphol" target="_blank" rel="noopener">
+    <small>POWERED BY</small>
+    <span>Yelmair</span>
+  </a>
 </div>
 
 <div class="card box" id="card" hidden>
