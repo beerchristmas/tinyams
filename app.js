@@ -1094,6 +1094,7 @@ $('cF').onclick = () => { follow = !follow; if (follow) camT.zoom = Math.max(cam
 $('tv').onchange = e => { tvMode = e.target.checked; tvNext = 0; if (!tvMode) follow = false; };
 $('lbl').onchange = e => showLabels = e.target.checked;
 $('trl').onchange = e => showTrails = e.target.checked;
+document.querySelector('#home .hd').onclick = () => { if (innerWidth <= 600) $('side').classList.toggle('open'); };
 for (const el of document.querySelectorAll('[data-open]')) el.onclick = () => { $('home').style.display = 'none'; $(el.dataset.open).classList.add('open'); drawUI(); };
 for (const el of document.querySelectorAll('[data-close]')) el.onclick = () => { el.parentElement.classList.remove('open'); $('home').style.display = ''; };
 $('flTabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; flTab = b.dataset.t; [...$('flTabs').children].forEach(x => x.classList.toggle('on', x === b)); renderFlights(); };
@@ -1104,7 +1105,7 @@ seg('light', v => lightMode = v);
 seg('cloudMode', v => { cloudMode = v; buildClouds(); });
 $('rl').onclick = () => camT.rot = (camT.rot ?? cam.rot) - Math.PI / 4;
 $('rr').onclick = () => camT.rot = (camT.rot ?? cam.rot) + Math.PI / 4;
-$('rh').onclick = () => { camT.rot = HOME.rot; cam.tilt = HOME.tilt; follow = false; const t = homeTarget(); camT.x = t.x; camT.y = t.y; camT.zoom = t.zoom; };
+$('rh').onclick = () => { cam.tilt = HOME.tilt; follow = false; const t = homeTarget(); camT.rot = t.rot; camT.x = t.x; camT.y = t.y; camT.zoom = t.zoom; };
 
 // ───────────────────────── bord rechts: aankomsten en vertrekken ─────────────────────────
 const AP = P(52.3086, 4.7639); // Schiphol, voor de geschatte aankomsttijd
@@ -1189,11 +1190,17 @@ function pickPlane(x, y) { let best = null, bd = 20; for (const o of screenPlane
 addEventListener('keydown', e => { if (e.key === 'Escape') select(null); });
 
 function homeTarget() {
-  const save = { ...cam }; cam.rot = HOME.rot; camTrig();
-  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const p of HOLE) { const [a, b] = view(p.x, p.y); x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); }
-  const m = holeR() * 1.3, z = clamp(Math.min((W - (W > 700 ? 300 : 20)) / (x1 - x0 + 2 * m), H / (y1 - y0 + 2 * m * cam.tilt)), 0.025, 2);
-  const rx = (x0 + x1) / 2, ry = (y0 + y1) / 2; Object.assign(cam, save); camTrig();
-  return { x: rx - (W > 700 ? 130 : 0) / z, y: ry, zoom: z };
+  // Op een staand scherm (telefoon) draaien we het vliegveld zo dat het zo groot mogelijk in beeld past.
+  const save = { ...cam }, rots = W > 600 || H < W ? [HOME.rot] : Array.from({ length: 17 }, (_, i) => HOME.rot + i * 0.1);
+  let best = null;
+  for (const rot of rots) {
+    cam.rot = rot; camTrig();
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const p of HOLE) { const [a, b] = view(p.x, p.y); x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); }
+    const m = holeR() * (W > 600 ? 1.3 : 0.35), z = clamp(Math.min((W - (W > 700 ? 300 : 20)) / (x1 - x0 + 2 * m), (H - (W > 600 ? 0 : 80)) / (y1 - y0 + 2 * m * cam.tilt)), 0.025, 2);
+    if (!best || z > best.zoom * 1.02) best = { x: (x0 + x1) / 2 - (W > 700 ? 130 : 0) / z, y: (y0 + y1) / 2 - (W > 600 ? 0 : 30) / z, zoom: z, rot };
+  }
+  Object.assign(cam, save); camTrig();
+  return best;
 }
 let touched = false; cv.addEventListener('pointerdown', () => touched = true); cv.addEventListener('wheel', () => touched = true);
 addEventListener('resize', () => { resize(); if (!touched) Object.assign(cam, homeTarget()); });
