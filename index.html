@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tinyhol – Schiphol in het klein, live</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  :root{--ink:#1c2130;--mute:#737a89;--line:#eceef2;--accent:#1d9ad6}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#6f7684;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+  canvas#c{display:block;width:100vw;height:100vh;cursor:grab;touch-action:none}
+  canvas#c.drag{cursor:grabbing}
+  .side{position:fixed;left:12px;top:12px;width:268px;display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 24px)}
+  .box{background:rgba(255,255,255,.97);border-radius:10px;box-shadow:0 2px 14px rgba(0,0,0,.16);font-size:12.5px;overflow:hidden}
+  .hd{display:flex;align-items:center;gap:8px;padding:11px 13px 3px}
+  .hd b{font-size:14px;flex:1;display:flex}
+  .logo{display:block;width:auto}
+  .hd button{border:0;background:none;cursor:pointer;color:var(--mute);font-size:14px;padding:0 2px}
+  .pill{font-size:10.5px;padding:2px 7px;border-radius:99px;background:#eef0f4;color:var(--mute);white-space:nowrap}
+  .pill.live{background:#e3f6ea;color:#16803c}
+  .pill.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#22a355;margin-right:5px;vertical-align:1px;animation:blink 1.6s infinite}
+  @keyframes blink{50%{opacity:.25}}
+  .ylm{display:flex;align-items:center;justify-content:center;gap:8px;padding:9px 12px;text-decoration:none;color:#1a1a1a}
+  .ylm small{font-size:10px;line-height:1;letter-spacing:.14em;color:var(--mute);padding-top:1px}
+  .ylm span{font-size:16px;line-height:1;font-weight:800;letter-spacing:-.02em;color:#ff004a}
+  .intro{margin:3px 13px 9px;color:var(--mute);line-height:1.45}
+  .row{display:flex;align-items:center;justify-content:space-between;padding:7px 13px;border-top:1px solid var(--line);gap:8px;cursor:default}
+  .row.nav{cursor:pointer}.row.nav:hover{background:#f5f6f8}
+  .row.nav::after{content:"›";color:#9aa0ab;font-size:15px;line-height:1}
+  .v{color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+  .seg{display:flex;background:#eef0f4;border-radius:7px;padding:2px}
+  .seg button{border:0;background:none;font:inherit;font-size:11.5px;padding:3px 8px;border-radius:5px;cursor:pointer;color:#444}
+  .seg button.on{background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.15);color:var(--ink)}
+  .tog input{appearance:none;width:30px;height:18px;border-radius:9px;background:#d3d7df;position:relative;cursor:pointer;transition:.15s;margin:0;flex:none}
+  .tog input::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+  .tog input:checked{background:var(--accent)}.tog input:checked::after{left:14px}
+  .sub{display:none}.sub.open{display:block}
+  .sub .back{display:flex;align-items:center;gap:6px;padding:11px 13px 7px;font-weight:600;cursor:pointer;font-size:13px}
+  .sub .back::before{content:"‹";font-size:17px;color:var(--mute);line-height:.8}
+  .list{max-height:52vh;overflow:auto}
+  .fl{display:grid;grid-template-columns:auto 1fr auto;gap:2px 8px;padding:7px 13px;border-top:1px solid var(--line);cursor:pointer;align-items:center}
+  .fl:hover{background:#f5f6f8}
+  .fl .sw{width:4px;height:26px;border-radius:2px;grid-row:span 2}
+  .fl b{font-size:12.5px}.fl .r{color:var(--mute);font-size:11.5px;grid-column:2/4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fl .a{color:var(--mute);font-size:11.5px;text-align:right;font-variant-numeric:tabular-nums}
+  .tabs{display:flex;gap:4px;padding:0 13px 8px}
+  .tabs button{flex:1;border:0;border-radius:6px;padding:5px;font:inherit;font-size:11.5px;cursor:pointer;background:#eef0f4;color:#444}
+  .tabs button.on{background:var(--ink);color:#fff}
+  .rw{padding:7px 13px;border-top:1px solid var(--line);cursor:pointer;display:grid;grid-template-columns:1fr auto;gap:1px 8px}
+  .rw:hover{background:#f5f6f8}.rw span{color:var(--mute);font-size:11.5px}
+  .use{font-size:10.5px;padding:1px 6px;border-radius:4px;background:#e7f3fb;color:#17739f;justify-self:end;align-self:center}
+  .use.dep{background:#fdf0e3;color:#a85a12}
+  .foot{padding:8px 13px 10px;font-size:10.5px;color:#9097a5;line-height:1.5;border-top:1px solid var(--line)}
+  .foot a{color:inherit}
+  .powered{padding:9px 13px;text-align:center;font-size:10px;letter-spacing:.08em;color:var(--mute)}
+  .card{position:fixed;left:12px;top:12px;width:268px;max-height:calc(100vh - 24px);overflow:auto}
+  .card .top{display:flex;align-items:center;gap:8px;padding:11px 13px 0}
+  .card .top b{font-size:14px;flex:1}
+  .card .top button{border:0;background:none;cursor:pointer;color:var(--mute);font-size:16px}
+  .card canvas{display:block;width:100%;height:120px}
+  .card h4{margin:0;padding:8px 13px 4px;font-size:11.5px;display:flex;align-items:center;gap:8px}
+  .card h4::after{content:"";flex:1;height:1px;background:var(--line)}
+  .card dl{margin:0;padding:0 13px 6px;display:grid;grid-template-columns:auto 1fr;gap:5px 10px;font-size:11.5px}
+  .card dt{color:var(--mute)}.card dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+  .card .route{display:flex;align-items:center;gap:8px;padding:6px 13px 8px}
+  .card .route div{flex:1;min-width:0}.card .route div:last-child{text-align:right}
+  .card .route b{display:block;font-size:20px;letter-spacing:-.01em}
+  .card .route span{display:block;font-size:11px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .route i{font-style:normal;color:#9aa0ab}
+  .card .photo{margin:4px 13px 8px;border-radius:7px;overflow:hidden;position:relative}
+  .card .photo img{display:block;width:100%}
+  .card .photo small{position:absolute;right:5px;bottom:4px;font-size:9.5px;color:#fff;text-shadow:0 1px 2px #000}
+  .card .meta{display:flex;justify-content:space-between;padding:4px 13px 10px;font-size:10.5px;color:#9aa0ab}
+  .card .act{display:flex;gap:6px;padding:0 13px 12px}
+  .card .act button,.card .act a{flex:1;border:0;border-radius:7px;padding:6px;font:inherit;font-size:11.5px;cursor:pointer;background:#eef0f4;color:var(--ink);text-align:center;text-decoration:none}
+  .card .act button.on{background:var(--accent);color:#fff}
+  .board{position:fixed;right:12px;top:12px;width:316px;max-height:calc(100vh - 44px);display:flex;flex-direction:column}
+  .board .bhd{display:flex;align-items:center;gap:8px;padding:11px 13px 8px}
+  .board .bhd b{font-size:14px;flex:1}
+  .board .atc{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--ink);color:#fff;text-decoration:none}
+  .board .atc:hover{background:#1d9ad6}
+  .board .btabs{display:flex;gap:4px;padding:0 13px 8px}
+  .board .btabs button{flex:1;border:0;border-radius:7px;padding:6px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;background:#eef0f4;color:#444}
+  .board .btabs button.on{background:var(--ink);color:#fff}
+  .board .bcols,.board .brow{display:grid;grid-template-columns:4px 74px 1fr auto;gap:0 8px;align-items:center}
+  .board .bcols{padding:4px 13px;font-size:10.5px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--line)}
+  .board .blist{overflow:auto}
+  .board .brow{padding:6px 13px;border-bottom:1px solid var(--line);cursor:pointer}
+  .board .brow:hover{background:#f5f6f8}
+  .board .brow i{align-self:stretch;border-radius:2px}
+  .board .brow b{font-size:12.5px;font-variant-numeric:tabular-nums;display:block}
+  .board .brow small{font-size:10.5px;color:var(--mute);display:block}
+  .board .brow .city{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .board .brow .st{text-align:right;font-size:11.5px;white-space:nowrap}
+  .board .brow .st em{font-style:normal;display:block;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums}
+  .board .st.go{color:#16803c}.board .st.now{color:#c2410c}.board .st.gone{color:var(--mute)}
+  .board .bempty{padding:14px 13px;color:var(--mute);font-size:12px}
+  .board .bfoot{padding:7px 13px;font-size:10.5px;color:#9097a5;border-top:1px solid var(--line)}
+  .hint{bottom:auto;top:auto;display:none}
+  @media (max-width:900px){.board{display:none}}
+  .hint{position:fixed;right:12px;bottom:10px;font-size:11px;color:rgba(255,255,255,.75);text-align:right;pointer-events:none;text-shadow:0 1px 2px rgba(0,0,0,.4)}
+  @media (max-width:600px){.side,.card{width:calc(100vw - 24px)}.hint{display:none}
+    /* Op een telefoon is het menu ingeklapt tot de titelbalk; tik erop om het uit te klappen. */
+    #home .hd{cursor:pointer;padding-bottom:11px}
+    #home .hd::after{content:'\203A';color:var(--mute);font-size:18px;line-height:1;transform:rotate(90deg);transition:transform .2s}
+    .side.open #home .hd::after{transform:rotate(-90deg)}
+    .side:not(.open) #home>:not(.hd){display:none}
+    /* Yelmair-kaartje: vast onderaan het scherm */
+    .ylm{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom))}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="side" id="side">
+  <div class="box">
+    <div id="home">
+      <div class="hd"><b><svg class="logo" viewBox="18 14 244 92" height="27" role="img" aria-label="tinyhol"><text x="20" y="88" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="800" font-size="80" letter-spacing="-2" fill="#111">t<tspan>ı</tspan>nyhol</text><circle cx="55.5" cy="29" r="9" fill="none" stroke="#ff6c00" stroke-width="5"/></svg></b><span id="live" class="pill">laden…</span></div>
+      <p class="intro">Een klein, levend model van Schiphol. Vliegtuigen, routes, weer en dag/nacht zijn live. Klik op een toestel.</p>
+      <div class="row nav" data-open="flights"><span>Vluchten</span><span class="v" id="nFl">–</span></div>
+      <div class="row nav" data-open="rwys"><span>Banen</span><span class="v" id="rwyUse">–</span></div>
+      <div class="row nav" data-open="opts"><span>Weergave</span><span class="v"></span></div>
+      <div class="row nav" data-open="attr"><span>Bronnen</span><span class="v"></span></div>
+      <div class="row"><span>Weer</span><span class="v" id="wx">laden…</span></div>
+      <div class="row"><span>Lokale tijd</span><span class="v" id="clock">–</span></div>
+    </div>
+    <div class="sub" id="flights">
+      <div class="back" data-close>Vluchten</div>
+      <div class="tabs" id="flTabs"><button data-t="arr" class="on">Naderend</button><button data-t="dep">Vertrekkend</button><button data-t="gnd">Grond</button></div>
+      <div class="list" id="flList"></div>
+    </div>
+    <div class="sub" id="rwys">
+      <div class="back" data-close>Start- en landingsbanen</div>
+      <div id="rwList"></div>
+    </div>
+    <div class="sub" id="opts">
+      <div class="back" data-close>Weergave</div>
+      <div class="row"><span>Licht</span><div class="seg" id="light"><button data-v="auto" class="on">Auto</button><button data-v="day">Dag</button><button data-v="night">Nacht</button></div></div>
+      <div class="row"><span>Wolken</span><div class="seg" id="cloudMode"><button data-v="auto" class="on">Weer</button><button data-v="ring">Rand</button><button data-v="off">Uit</button></div></div>
+      <label class="row tog"><span>TV-modus</span><input type="checkbox" id="tv"></label>
+      <label class="row tog"><span>Callsigns tonen</span><input type="checkbox" id="lbl" checked></label>
+      <label class="row tog"><span>Vliegroutes (sporen)</span><input type="checkbox" id="trl" checked></label>
+      <div class="row"><span>Draaien</span><div class="seg"><button id="rl" title="Linksom">⟲</button><button id="rr" title="Rechtsom">⟳</button><button id="rh" title="Beginpositie">⌂</button></div></div>
+    </div>
+    <div class="sub" id="attr">
+      <div class="back" data-close>Bronnen</div>
+      <div class="foot" style="border:0">
+        Kaartdata, gebouwen en baanverlichting © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bijdragers (ODbL)<br>
+        Toestellen: adsb.fi (reserve: adsb.lol)<br>
+        Routes &amp; toestelfoto's: adsbdb.com / airport-data.com<br>
+        Weer: Open-Meteo<br>
+        3D-vliegtuigen: <a href="https://opengameart.org/content/jet-airplane" target="_blank" rel="noopener">weirdybeardyman</a> (CC0) en <a href="https://github.com/amvlab/aircraft-models" target="_blank" rel="noopener">amvlab</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, overgeschilderd)<br>
+        Auto's zijn geschatte decoratie, geen live verkeer.<br>
+        Geïnspireerd door Tiny SFO.
+      </div>
+      <a class="row nav" style="text-decoration:none;color:var(--accent)" href="https://www.liveatc.net/search/?icao=EHAM" target="_blank" rel="noopener"><span>Luister naar Schiphol ATC</span><span class="v"></span></a>
+    </div>
+  </div>
+  <a class="box ylm" href="https://yelmair.com/?utm_source=tinyschiphol" target="_blank" rel="noopener">
+    <small>POWERED BY</small>
+    <span>Yelmair</span>
+  </a>
+</div>
+
+<div class="card box" id="card" hidden>
+  <div class="top"><b id="cCs"></b><span id="cSt" class="pill"></span><button id="cX" title="Sluiten">✕</button></div>
+  <canvas id="cPlane"></canvas>
+  <div class="route" id="cRoute"><div><b id="cO">···</b><span id="cOn"></span></div><i>✈</i><div><b id="cD">···</b><span id="cDn"></span></div></div>
+  <h4>Vlucht</h4>
+  <dl><dt>Maatschappij</dt><dd id="cAl"></dd><dt>Hoogte</dt><dd id="cAlt"></dd><dt>Snelheid</dt><dd id="cGs"></dd><dt>Klim/daal</dt><dd id="cVs"></dd><dt>Squawk</dt><dd id="cSq"></dd></dl>
+  <h4>Toestel</h4>
+  <dl><dt>Model</dt><dd id="cMd"></dd><dt>Registratie</dt><dd id="cRg"></dd><dt>Leeftijd</dt><dd id="cAge"></dd><dt>Eigenaar</dt><dd id="cOw"></dd></dl>
+  <div class="photo" id="cPh" hidden><img id="cImg" alt=""><small id="cPc"></small></div>
+  <div class="act"><button id="cF">Volgen</button><button id="cSnd" title="Motorgeluid van dit toestel">Geluid</button><a id="cLink" target="_blank" rel="noopener">adsb.fi ↗</a></div>
+  <div class="meta"><span id="cSeen"></span><span>ADS-B</span></div>
+</div>
+
+<div class="hint">slepen = schuiven · scrollen = zoomen · rechts-slepen of shift = draaien &amp; kantelen</div>
+
+<aside class="board box" id="board">
+  <div class="bhd"><b>Schiphol live</b><a class="atc" href="https://www.liveatc.net/search/?icao=EHAM" target="_blank" rel="noopener" title="Luister live naar de luchtverkeersleiding van Schiphol op LiveATC (opent in een nieuw tabblad)"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9V8a5 5 0 0 1 10 0v1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor"/><rect x="11" y="9" width="3" height="5" rx="1" fill="currentColor"/></svg>ATC</a><span class="pill live">live</span></div>
+  <div class="btabs" id="bTabs"><button data-t="arr" class="on">Aankomsten</button><button data-t="dep">Vertrekken</button></div>
+  <div class="bcols"><span></span><span>Vlucht</span><span id="bCity">Van</span><span>Status</span></div>
+  <div class="blist" id="bList"></div>
+  <div class="bfoot">Live uit ADS-B; tijden zijn geschat uit afstand en snelheid.</div>
+</aside>
+
+<script>
+  // Live data op de website: het adres van de Cloudflare Worker (worker/). Lokaal levert server.py de data.
+  window.TINY_API = location.hostname.endsWith('github.io') ? 'https://tinyams-api.tinyschiphol.workers.dev/' : '';
+</script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 110" width="280" height="110">
+  <!-- tinyhol: strak zwart woordmerk, de punt op de i is een oranje ringetje -->
+  <text x="20" y="88" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="800" font-size="80" letter-spacing="-2" fill="#111">t<tspan>ı</tspan>nyhol</text>
+  <circle cx="55.5" cy="29" r="9" fill="none" stroke="#ff6c00" stroke-width="5"/>
+</svg>
