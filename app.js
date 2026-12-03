@@ -553,15 +553,17 @@ function snapToStand(o) {
   }
 }
 function updateLive(o, dt, now) {
-  const t = Math.min(20, (now - o.bt) / 1000), mv = o.gsms > (o.ground ? 1.5 : 0);
+  const t = Math.min(45, (now - o.bt) / 1000), mv = o.gsms > (o.ground ? 1.5 : 0);
   const px = o.bx + (mv ? Math.sin(o.trk) * o.gsms * t : 0), py = o.by - (mv ? Math.cos(o.trk) * o.gsms * t : 0), pz = o.ground ? 0 : Math.max(0, o.bz + o.vr * t);
   const k = 1 - Math.exp(-dt * 2.5);
   o.x = lerp(o.x, px, k); o.y = lerp(o.y, py, k); o.altm = lerp(o.altm, pz, k);
   if (mv || !o.ground) o.hdg += (((o.trk - o.hdg + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * k;
 }
-// Op de website loopt elke vraag via de Cloudflare Worker (gratis tot 100.000 per dag): elke 6 s is genoeg, want
-// tussendoor rekenen we de positie zelf door. Een verborgen tabblad vraagt niets.
-let pollTimer = 0;
+// Op de website loopt elke vraag via de Cloudflare Worker (gratis tot 100.000 per dag): elke 30 s is genoeg, want
+// tussendoor rekenen we de positie zelf door. Wie 10 minuten niets doet, krijgt elke 2 minuten een update; een
+// verborgen tabblad vraagt niets.
+let pollTimer = 0, lastInput = Date.now();
+for (const ev of ['pointerdown', 'wheel', 'keydown']) addEventListener(ev, () => { const idle = Date.now() - lastInput > 600000; lastInput = Date.now(); if (idle && API) { clearTimeout(pollTimer); poll(); } }, { passive: true });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { clearTimeout(pollTimer); poll(); } });
 async function poll() {
   if (document.hidden) return; // komt terug via visibilitychange
@@ -571,16 +573,33 @@ async function poll() {
     liveSrc = j.src; liveFails = 0;
     if (mode !== 'live') { for (const [id, o] of planes) if (!o.live) planes.delete(id); mode = 'live'; }
     ingest(j.ac || []);
-  } catch (e) { if (++liveFails >= (mode === 'live' ? 20 : 4) && mode !== 'sim') { mode = 'sim'; for (const [id, o] of planes) if (o.live) planes.delete(id); seedSim(); } } // eenmaal live: een hapering overbruggen
-  clearTimeout(pollTimer); pollTimer = setTimeout(poll, mode === 'sim' ? 30000 : API ? 6000 : 3000);
+  } catch (e) { if (++liveFails >= (mode === 'live' && !API ? 20 : 4) && mode !== 'sim') { mode = 'sim'; for (const [id, o] of planes) if (o.live) planes.delete(id); seedSim(); } } // eenmaal live: een hapering overbruggen
+  clearTimeout(pollTimer); pollTimer = setTimeout(poll, mode === 'sim' ? 30000 : !API ? 3000 : Date.now() - lastInput > 600000 ? 120000 : 30000);
 }
 // routes (adsbdb via server), langzaam op de achtergrond
 const routes = new Map(), routeQ = [];
 function wantRoute(cs) { if (!cs || routes.has(cs) || mode !== 'live' || !/^[A-Z]{3}\d/.test(cs)) return; routes.set(cs, undefined); routeQ.push(cs); }
+// Routes in groepjes van 10 per verzoek, en 6 uur bewaard in de browser.
+const ROUTE_TTL = 6 * 3600e3;
+let routeStore = {}; try { routeStore = JSON.parse(localStorage.tsRoutes || '{}'); } catch (e) {}
+for (const [cs, v] of Object.entries(routeStore)) if (Date.now() - v.t > ROUTE_TTL) delete routeStore[cs];
 async function routeWorker() {
-  const cs = routeQ.shift();
-  if (cs) { try { const j = await (await fetch(API + 'api/route?cs=' + encodeURIComponent(cs))).json(); routes.set(cs, j && j.flightroute ? j.flightroute : null); } catch (e) { routes.set(cs, null); } if (selected && selected.call === cs) fillCard(true); flightsDirty = true; }
-  setTimeout(routeWorker, cs ? 450 : 1000);
+  const batch = [];
+  while (routeQ.length && batch.length < 10) {
+    const cs = routeQ.shift(), hit = routeStore[cs];
+    if (hit) { routes.set(cs, hit.r); if (selected && selected.call === cs) fillCard(true); flightsDirty = true; } else batch.push(cs);
+  }
+  if (batch.length) {
+    let j = {}; try { j = (await (await fetch(API + 'api/routes?cs=' + batch.join(','))).json()) || {}; } catch (e) {}
+    for (const cs of batch) {
+      const r = j[cs] || null; routes.set(cs, r);
+      if (cs in j) routeStore[cs] = { r, t: Date.now() };
+      if (selected && selected.call === cs) fillCard(true);
+    }
+    flightsDirty = true;
+    try { localStorage.tsRoutes = JSON.stringify(routeStore); } catch (e) {}
+  }
+  setTimeout(routeWorker, batch.length ? 1500 : 1000);
 }
 const acInfo = new Map();
 async function wantAircraft(hex) { if (!hex || acInfo.has(hex)) return; acInfo.set(hex, undefined); try { const j = await (await fetch(API + 'api/aircraft?hex=' + hex)).json(); acInfo.set(hex, j && j.aircraft ? j.aircraft : null); } catch (e) { acInfo.set(hex, null); } if (selected && selected.hex === hex) fillCard(true); }

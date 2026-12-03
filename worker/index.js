@@ -127,6 +127,12 @@ export default {
       const cs = (u.searchParams.get('cs') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
       return json(cs ? await route(cs) : 'null', 3600);
     }
+    // Meerdere routes in één verzoek (max 10): scheelt tientallen verzoeken per bezoek.
+    if (u.pathname === '/api/routes') {
+      const list = [...new Set((u.searchParams.get('cs') || '').toUpperCase().split(',').map((c) => c.replace(/[^A-Z0-9]/g, '').slice(0, 8)).filter(Boolean))].slice(0, 10);
+      const out = {}; for (const cs of list) { try { const r = JSON.parse(await route(cs)); out[cs] = r && r.flightroute ? r.flightroute : null; } catch (e) { out[cs] = null; } }
+      return json(JSON.stringify(out), 3600);
+    }
     if (u.pathname === '/api/aircraft') {
       const hex = (u.searchParams.get('hex') || '').toLowerCase().replace(/[^a-f0-9]/g, '').slice(0, 6);
       return json(hex ? await aircraft(hex) : 'null', 86400);

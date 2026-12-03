@@ -181,6 +181,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if u.path == "/api/route":
             cs = re.sub(r"[^A-Z0-9]", "", q.get("cs", [""])[0].upper())[:8]
             return self.send_json(route(cs) if cs else b"null")
+        if u.path == "/api/routes":  # meerdere routes in één verzoek, zoals de Worker
+            out = {}
+            for cs in dict.fromkeys(re.sub(r"[^A-Z0-9]", "", c)[:8] for c in q.get("cs", [""])[0].upper().split(",")):
+                if cs and len(out) < 10:
+                    r = json.loads(route(cs)); out[cs] = r.get("flightroute") if r else None
+            return self.send_json(json.dumps(out).encode())
         if u.path == "/api/aircraft":
             hx = re.sub(r"[^a-f0-9]", "", q.get("hex", [""])[0].lower())[:6]
             return self.send_json(lookup(f"https://api.adsbdb.com/v0/aircraft/{hx}", 24 * 3600) if hx else b"null")
